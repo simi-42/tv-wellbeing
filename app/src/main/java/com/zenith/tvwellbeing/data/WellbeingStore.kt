@@ -34,7 +34,14 @@ object WellbeingStore {
                         stage2Minutes = s2,
                         stage2Action = Stage2Action.fromString(obj.optString("stage2Action")),
                         requirePinForOverride = obj.optBoolean("requirePinForOverride", false),
-                        pinSha256 = obj.optString("pinSha256", "")
+                        pinSha256 = obj.optString("pinSha256", ""),
+                        bedtimeEnabled = obj.optBoolean("bedtimeEnabled", false),
+                        bedtimeForceNow = obj.optBoolean("bedtimeForceNow", false),
+                        bedtimeStartHour = obj.optInt("bedtimeStartHour", 21).coerceIn(0, 23),
+                        bedtimeStartMinute = obj.optInt("bedtimeStartMinute", 0).coerceIn(0, 59),
+                        bedtimeEndHour = obj.optInt("bedtimeEndHour", 7).coerceIn(0, 23),
+                        bedtimeEndMinute = obj.optInt("bedtimeEndMinute", 0).coerceIn(0, 59),
+                        bedtimeIntensity = obj.optInt("bedtimeIntensity", 45).coerceIn(10, 85)
                     )
                 }
             }
@@ -95,7 +102,15 @@ object WellbeingStore {
         synchronized(lock) {
             val safeS1 = config.stage1Minutes.coerceIn(2, 30)
             val safeS2 = config.stage2Minutes.coerceIn(1, safeS1 - 1)
-            globalConfig = config.copy(stage1Minutes = safeS1, stage2Minutes = safeS2)
+            globalConfig = config.copy(
+                stage1Minutes = safeS1,
+                stage2Minutes = safeS2,
+                bedtimeStartHour = config.bedtimeStartHour.coerceIn(0, 23),
+                bedtimeStartMinute = config.bedtimeStartMinute.coerceIn(0, 59),
+                bedtimeEndHour = config.bedtimeEndHour.coerceIn(0, 23),
+                bedtimeEndMinute = config.bedtimeEndMinute.coerceIn(0, 59),
+                bedtimeIntensity = config.bedtimeIntensity.coerceIn(10, 85)
+            )
             val obj = JSONObject().apply {
                 put("stage1Minutes", globalConfig.stage1Minutes)
                 put("stage1ChimeEnabled", globalConfig.stage1ChimeEnabled)
@@ -103,6 +118,13 @@ object WellbeingStore {
                 put("stage2Action", globalConfig.stage2Action.name)
                 put("requirePinForOverride", globalConfig.requirePinForOverride)
                 put("pinSha256", globalConfig.pinSha256)
+                put("bedtimeEnabled", globalConfig.bedtimeEnabled)
+                put("bedtimeForceNow", globalConfig.bedtimeForceNow)
+                put("bedtimeStartHour", globalConfig.bedtimeStartHour)
+                put("bedtimeStartMinute", globalConfig.bedtimeStartMinute)
+                put("bedtimeEndHour", globalConfig.bedtimeEndHour)
+                put("bedtimeEndMinute", globalConfig.bedtimeEndMinute)
+                put("bedtimeIntensity", globalConfig.bedtimeIntensity)
             }
             context.applicationContext
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -168,7 +190,7 @@ object WellbeingStore {
         synchronized(lock) {
             val rule = rules.getOrPut(packageName) { AppRule(packageName = packageName, appName = appName) }
             rule.usedSecondsToday += seconds
-            if (rule.usedSecondsToday % 15 == 0) {
+            if (rule.usedSecondsToday % 10 == 0) {
                 persistRulesLocked(context)
             }
         }

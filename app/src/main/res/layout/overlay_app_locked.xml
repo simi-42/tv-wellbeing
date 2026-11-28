@@ -33,7 +33,6 @@
         android:textColor="@color/tv_text_secondary"
         android:textSize="16sp" />
 
-    <!-- Optional PIN input shown only when PIN protection is enabled -->
     <EditText
         android:id="@+id/etLockPin"
         android:layout_width="220dp"

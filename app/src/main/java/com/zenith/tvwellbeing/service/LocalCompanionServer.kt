@@ -20,23 +20,27 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Lightweight optional LAN Web Companion Server (Port 8765).
- * Allows setting app timers, warning stages, and overrides from a phone on the same Wi-Fi.
- * Off by default; requires pairing with a fresh random 6-digit code shown on the TV screen.
+ * Singleton LAN Web Companion Server (Port 8765).
+ * - OFF by default until user clicks "Phone Setup: ON" on TV.
+ * - QR code embeds ?code=XXXXXX which auto-pairs on the phone and sets an HttpOnly cookie
+ *   so refreshing the phone browser never asks for the code again.
  */
-class LocalCompanionServer(private val context: Context, private val port: Int = 8765) {
+object LocalCompanionServer {
 
+    private const val PORT = 8765
     private val running = AtomicBoolean(false)
     private val failedPairAttempts = AtomicInteger(0)
     private var serverSocket: ServerSocket? = null
     private val executor = Executors.newCachedThreadPool()
+    private var appContext: Context? = null
 
     var pairingCode: String = ""
         private set
     private var sessionToken: String = ""
 
-    fun start(): Boolean {
+    fun start(context: Context): Boolean {
         if (running.get()) return true
+        appContext = context.applicationContext
         return try {
             val rng = SecureRandom()
             pairingCode = "%06d".format(rng.nextInt(1_000_000))
@@ -45,7 +49,7 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
             sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
             failedPairAttempts.set(0)
 
-            val ss = ServerSocket(port)
+            val ss = ServerSocket(PORT)
             serverSocket = ss
             running.set(true)
 
@@ -75,7 +79,7 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
 
     fun isRunning(): Boolean = running.get()
 
-    fun getLanAddress(): String {
+    fun getLanBaseUrl(): String {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             while (interfaces.hasMoreElements()) {
@@ -85,17 +89,39 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        return "http://${addr.hostAddress}:$port"
+                        return "http://${addr.hostAddress}:$PORT"
                     }
                 }
             }
-            "http://<TV-IP>:$port"
+            "http://<TV-IP>:$PORT"
         } catch (_: Exception) {
-            "http://<TV-IP>:$port"
+            "http://<TV-IP>:$PORT"
         }
     }
 
+    fun getQrPairUrl(): String = "${getLanBaseUrl()}/?code=$pairingCode"
+
+    private fun extractCookie(cookieHeader: String?, name: String): String {
+        if (cookieHeader.isNullOrBlank()) return ""
+        return cookieHeader.split(";")
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter("=")
+            ?.trim()
+            ?: ""
+    }
+
+    private fun isAuthenticated(headers: Map<String, String>): Boolean {
+        if (sessionToken.isBlank()) return false
+        val cookieToken = extractCookie(headers["cookie"], "zenith_sid")
+        val headerToken = headers["x-companion-token"] ?: ""
+        val candidate = if (cookieToken.isNotBlank()) cookieToken else headerToken
+        if (candidate.isBlank()) return false
+        return MessageDigest.isEqual(candidate.toByteArray(), sessionToken.toByteArray())
+    }
+
     private fun handleClient(socket: Socket) {
+        val ctx = appContext ?: return
         socket.use { s ->
             s.soTimeout = 5000
             val reader = BufferedReader(InputStreamReader(s.getInputStream()))
@@ -132,16 +158,15 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
                 method == "GET" && path == "/" -> sendResponse(out, 200, "text/html; charset=utf-8", MOBILE_HTML)
                 method == "POST" && path == "/api/pair" -> handlePair(out, body)
                 path.startsWith("/api/") -> {
-                    val provided = headers["x-companion-token"] ?: ""
-                    if (sessionToken.isBlank() || !MessageDigest.isEqual(provided.toByteArray(), sessionToken.toByteArray())) {
+                    if (!isAuthenticated(headers)) {
                         sendResponse(out, 401, "application/json", """{"error":"Unauthorized"}""")
                         return
                     }
                     when {
-                        method == "GET" && path == "/api/state" -> handleGetState(out)
-                        method == "POST" && path == "/api/timer" -> handleSetTimer(out, body)
-                        method == "POST" && path == "/api/override" -> handleOverride(out, body)
-                        method == "POST" && path == "/api/config" -> handleConfig(out, body)
+                        method == "GET" && path == "/api/state" -> handleGetState(ctx, out)
+                        method == "POST" && path == "/api/timer" -> handleSetTimer(ctx, out, body)
+                        method == "POST" && path == "/api/override" -> handleOverride(ctx, out, body)
+                        method == "POST" && path == "/api/config" -> handleConfig(ctx, out, body)
                         else -> sendResponse(out, 404, "application/json", """{"error":"Not found"}""")
                     }
                 }
@@ -158,17 +183,18 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
         val code = runCatching { JSONObject(body).optString("code", "").trim() }.getOrDefault("")
         if (pairingCode.isNotBlank() && MessageDigest.isEqual(code.toByteArray(), pairingCode.toByteArray())) {
             failedPairAttempts.set(0)
-            sendResponse(out, 200, "application/json", JSONObject().put("token", sessionToken).toString())
+            val cookie = "zenith_sid=$sessionToken; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400"
+            sendResponse(out, 200, "application/json", """{"ok":true}""", extraHeader = "Set-Cookie: $cookie\r\n")
         } else {
             failedPairAttempts.incrementAndGet()
             sendResponse(out, 403, "application/json", """{"error":"Invalid pairing code"}""")
         }
     }
 
-    private fun handleGetState(out: OutputStream) {
-        val installed = InstalledAppsHelper.loadLaunchableApps(context)
-        val rulesByPkg = WellbeingStore.getAllRules(context).associateBy { it.packageName }
-        val cfg = WellbeingStore.getGlobalConfig(context)
+    private fun handleGetState(ctx: Context, out: OutputStream) {
+        val installed = InstalledAppsHelper.loadLaunchableApps(ctx)
+        val rulesByPkg = WellbeingStore.getAllRules(ctx).associateBy { it.packageName }
+        val cfg = WellbeingStore.getGlobalConfig(ctx)
 
         val appsArr = JSONArray()
         for (app in installed) {
@@ -187,25 +213,30 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
             put("stage1Minutes", cfg.stage1Minutes)
             put("stage2Minutes", cfg.stage2Minutes)
             put("stage2Action", cfg.stage2Action.name)
+            put("bedtimeEnabled", cfg.bedtimeEnabled)
+            put("bedtimeForceNow", cfg.bedtimeForceNow)
+            put("bedtimeStart", "%02d:%02d".format(cfg.bedtimeStartHour, cfg.bedtimeStartMinute))
+            put("bedtimeEnd", "%02d:%02d".format(cfg.bedtimeEndHour, cfg.bedtimeEndMinute))
+            put("bedtimeIntensity", cfg.bedtimeIntensity)
             put("apps", appsArr)
         }
         sendResponse(out, 200, "application/json", resp.toString())
     }
 
-    private fun handleSetTimer(out: OutputStream, body: String) {
+    private fun handleSetTimer(ctx: Context, out: OutputStream, body: String) {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         val pkg = obj?.optString("packageName", "")?.trim() ?: ""
         val mins = obj?.optInt("limitMinutes", -1) ?: -1
-        if (pkg.isBlank() || pkg == context.packageName || pkg in InstalledAppsHelper.PROTECTED_SYSTEM_PACKAGES || mins < 0 || mins > 720) {
+        if (pkg.isBlank() || pkg == ctx.packageName || pkg in InstalledAppsHelper.PROTECTED_SYSTEM_PACKAGES || mins < 0 || mins > 720) {
             sendResponse(out, 400, "application/json", """{"error":"Invalid package or limit"}""")
             return
         }
-        val label = InstalledAppsHelper.resolveAppLabel(context, pkg)
-        WellbeingStore.upsertRule(context, pkg, label, mins, null)
+        val label = InstalledAppsHelper.resolveAppLabel(ctx, pkg)
+        WellbeingStore.upsertRule(ctx, pkg, label, mins, null)
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
-    private fun handleOverride(out: OutputStream, body: String) {
+    private fun handleOverride(ctx: Context, out: OutputStream, body: String) {
         val obj = runCatching { JSONObject(body) }.getOrNull()
         val pkg = obj?.optString("packageName", "")?.trim() ?: ""
         val mode = obj?.optString("mode", "grace15") ?: "grace15"
@@ -214,27 +245,55 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
             return
         }
         if (mode == "today") {
-            WellbeingStore.unlockForRestOfToday(context, pkg)
+            WellbeingStore.unlockForRestOfToday(ctx, pkg)
         } else {
-            WellbeingStore.grantGraceMinutes(context, pkg, 15)
+            WellbeingStore.grantGraceMinutes(ctx, pkg, 15)
         }
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
-    private fun handleConfig(out: OutputStream, body: String) {
+    private fun handleConfig(ctx: Context, out: OutputStream, body: String) {
         val obj = runCatching { JSONObject(body) }.getOrNull() ?: run {
             sendResponse(out, 400, "application/json", """{"error":"Invalid JSON"}""")
             return
         }
-        val current = WellbeingStore.getGlobalConfig(context)
-        val s1 = obj.optInt("stage1Minutes", current.stage1Minutes).coerceIn(2, 30)
-        val s2 = obj.optInt("stage2Minutes", current.stage2Minutes).coerceIn(1, s1 - 1)
-        val action = Stage2Action.fromString(obj.optString("stage2Action", current.stage2Action.name))
-        WellbeingStore.saveGlobalConfig(context, current.copy(stage1Minutes = s1, stage2Minutes = s2, stage2Action = action))
+        val cur = WellbeingStore.getGlobalConfig(ctx)
+        val s1 = obj.optInt("stage1Minutes", cur.stage1Minutes).coerceIn(2, 30)
+        val s2 = obj.optInt("stage2Minutes", cur.stage2Minutes).coerceIn(1, s1 - 1)
+        val action = Stage2Action.fromString(obj.optString("stage2Action", cur.stage2Action.name))
+
+        val startParts = obj.optString("bedtimeStart", "").split(":")
+        val endParts = obj.optString("bedtimeEnd", "").split(":")
+        val startH = startParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: cur.bedtimeStartHour
+        val startM = startParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: cur.bedtimeStartMinute
+        val endH = endParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: cur.bedtimeEndHour
+        val endM = endParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: cur.bedtimeEndMinute
+
+        WellbeingStore.saveGlobalConfig(
+            ctx,
+            cur.copy(
+                stage1Minutes = s1,
+                stage2Minutes = s2,
+                stage2Action = action,
+                bedtimeEnabled = obj.optBoolean("bedtimeEnabled", cur.bedtimeEnabled),
+                bedtimeForceNow = obj.optBoolean("bedtimeForceNow", cur.bedtimeForceNow),
+                bedtimeStartHour = startH,
+                bedtimeStartMinute = startM,
+                bedtimeEndHour = endH,
+                bedtimeEndMinute = endM,
+                bedtimeIntensity = obj.optInt("bedtimeIntensity", cur.bedtimeIntensity).coerceIn(10, 85)
+            )
+        )
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
-    private fun sendResponse(out: OutputStream, status: Int, contentType: String, body: String) {
+    private fun sendResponse(
+        out: OutputStream,
+        status: Int,
+        contentType: String,
+        body: String,
+        extraHeader: String = ""
+    ) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val statusText = when (status) {
             200 -> "OK"
@@ -249,89 +308,148 @@ class LocalCompanionServer(private val context: Context, private val port: Int =
             "Content-Type: $contentType\r\n" +
             "Content-Length: ${bytes.size}\r\n" +
             "Cache-Control: no-store\r\n" +
+            extraHeader +
             "Connection: close\r\n\r\n"
         out.write(header.toByteArray(Charsets.UTF_8))
         out.write(bytes)
         out.flush()
     }
 
-    companion object {
-        private const val MOBILE_HTML = """<!doctype html>
+    private const val MOBILE_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Zenith TV Companion</title>
 <style>
-  body { font-family: system-ui, sans-serif; background:#0b0e14; color:#f8fafc; margin:0; padding:16px; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background:#0b0e14; color:#f8fafc; margin:0; padding:16px; max-width:640px; margin-inline:auto; }
+  h2 { margin: 4px 0 14px; font-size:20px; }
+  h3 { margin: 0 0 10px; font-size:15px; color:#e2e8f0; }
   .card { background:#151a24; border:1px solid #252e3e; border-radius:14px; padding:14px; margin-bottom:12px; }
+  .card.locked { border-color:#7f1d1d; opacity:0.82; }
   button { background:#3b82f6; color:#fff; border:none; border-radius:10px; padding:8px 12px; font-weight:600; cursor:pointer; }
   button.sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; }
-  input, select { background:#0b0e14; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px; }
+  button.green { background:#10b981; color:#052e16; }
+  input, select { background:#0b0e14; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px; font-size:14px; }
   .row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .col { display:flex; flex-direction:column; gap:10px; }
   .muted { color:#94a3b8; font-size:12px; }
+  label { font-size:13px; color:#cbd5e1; display:flex; align-items:center; gap:6px; }
 </style>
 </head>
 <body>
 <h2>Zenith TV Companion</h2>
-<div id="pairBox" class="card">
-  <p>Enter the 6-digit pairing code displayed on your TV:</p>
+<div id="pairBox" class="card" style="display:none">
+  <p style="margin-top:0">Enter the 6-digit pairing code shown on your TV:</p>
   <div class="row">
     <input id="code" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit code" />
     <button onclick="pair()">Connect</button>
   </div>
-  <p id="pairErr" class="muted" style="color:#f87171"></p>
+  <p id="pairErr" class="muted" style="color:#f87171;margin-bottom:0"></p>
 </div>
+
 <div id="mainBox" style="display:none">
-  <div class="card">
+  <div class="card col">
+    <h3>Bedtime Mode (Whole-TV Warm / Red Light Filter)</h3>
     <div class="row">
-      <label>Stage 1 Toast (min): <input id="s1" type="number" min="2" max="30" style="width:60px" /></label>
-      <label>Stage 2 Wind-down (min): <input id="s2" type="number" min="1" max="15" style="width:60px" /></label>
-      <select id="s2act"><option value="GRAYSCALE">Black &amp; White</option><option value="DIM">50% Dim</option><option value="BANNER_ONLY">Banner Only</option></select>
-      <button onclick="saveConfig()">Save Rules</button>
+      <label><input id="btEn" type="checkbox" /> Scheduled Bedtime</label>
+      <label><input id="btForce" type="checkbox" /> Force ON Now (Preview)</label>
+    </div>
+    <div class="row">
+      <label>Start: <input id="btStart" type="time" value="21:00" /></label>
+      <label>End: <input id="btEnd" type="time" value="07:00" /></label>
+    </div>
+    <div class="row">
+      <label style="flex:1">Red / Warmth Intensity (<span id="btIntVal">45</span>%):
+        <input id="btInt" type="range" min="10" max="85" step="5" value="45" style="flex:1"
+          oninput="document.getElementById('btIntVal').textContent=this.value" />
+      </label>
     </div>
   </div>
+
+  <div class="card col">
+    <h3>2-Stage Warning Rules</h3>
+    <div class="row">
+      <label>Stage 1 Toast (m): <input id="s1" type="number" min="2" max="30" style="width:64px" /></label>
+      <label>Stage 2 Wind-down (m): <input id="s2" type="number" min="1" max="15" style="width:64px" /></label>
+      <select id="s2act">
+        <option value="GRAYSCALE">Black &amp; White</option>
+        <option value="DIM">50% Dim</option>
+        <option value="BANNER_ONLY">Banner Only</option>
+      </select>
+    </div>
+    <button class="green" onclick="saveConfig()">Save Rules &amp; Bedtime Settings</button>
+    <span id="saveMsg" class="muted"></span>
+  </div>
+
+  <h3>Installed TV Apps</h3>
   <div id="appsList"></div>
 </div>
+
 <script>
-let token = '';
 async function api(path, body) {
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json', 'X-Companion-Token': token },
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined
   });
-  return res.json();
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
 }
-async function pair() {
-  const res = await api('/api/pair', { code: document.getElementById('code').value.trim() });
-  if (res.token) {
-    token = res.token;
+
+async function pair(explicitCode) {
+  const codeVal = (explicitCode || document.getElementById('code').value || '').trim();
+  if (!codeVal) return;
+  const r = await api('/api/pair', { code: codeVal });
+  if (r.ok) {
+    if (window.location.search) {
+      window.history.replaceState({}, '', '/');
+    }
     document.getElementById('pairBox').style.display = 'none';
     document.getElementById('mainBox').style.display = 'block';
     loadState();
   } else {
-    document.getElementById('pairErr').textContent = res.error || 'Pairing failed';
+    document.getElementById('pairBox').style.display = 'block';
+    document.getElementById('pairErr').textContent = r.data.error || 'Pairing failed';
   }
 }
+
 async function loadState() {
-  const st = await api('/api/state');
+  const r = await api('/api/state');
+  if (!r.ok) {
+    document.getElementById('mainBox').style.display = 'none';
+    document.getElementById('pairBox').style.display = 'block';
+    return false;
+  }
+  const st = r.data;
+  document.getElementById('pairBox').style.display = 'none';
+  document.getElementById('mainBox').style.display = 'block';
   document.getElementById('s1').value = st.stage1Minutes;
   document.getElementById('s2').value = st.stage2Minutes;
   document.getElementById('s2act').value = st.stage2Action;
+  document.getElementById('btEn').checked = !!st.bedtimeEnabled;
+  document.getElementById('btForce').checked = !!st.bedtimeForceNow;
+  document.getElementById('btStart').value = st.bedtimeStart || '21:00';
+  document.getElementById('btEnd').value = st.bedtimeEnd || '07:00';
+  document.getElementById('btInt').value = st.bedtimeIntensity || 45;
+  document.getElementById('btIntVal').textContent = st.bedtimeIntensity || 45;
+
   const list = document.getElementById('appsList');
   list.textContent = '';
   (st.apps || []).forEach(app => {
     const card = document.createElement('div');
-    card.className = 'card row';
+    card.className = 'card row' + (app.locked ? ' locked' : '');
     const left = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = app.label + (app.locked ? ' (LOCKED)' : '');
+    title.textContent = app.label + (app.locked ? ' (PAUSED)' : '');
     const sub = document.createElement('div');
     sub.className = 'muted';
     sub.textContent = Math.floor(app.usedSeconds / 60) + 'm used · ' + (app.limitMinutes > 0 ? app.limitMinutes + 'm limit' : 'No limit');
     left.appendChild(title);
     left.appendChild(sub);
+
     const right = document.createElement('div');
     right.className = 'row';
     const inp = document.createElement('input');
@@ -342,21 +460,45 @@ async function loadState() {
     const graceBtn = document.createElement('button');
     graceBtn.className = 'sec'; graceBtn.textContent = '+15m';
     graceBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'grace15' }); loadState(); };
-    right.appendChild(inp); right.appendChild(saveBtn); right.appendChild(graceBtn);
+    const unlockBtn = document.createElement('button');
+    unlockBtn.className = 'sec'; unlockBtn.textContent = 'Unlock';
+    unlockBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'today' }); loadState(); };
+    right.appendChild(inp); right.appendChild(saveBtn); right.appendChild(graceBtn); right.appendChild(unlockBtn);
     card.appendChild(left); card.appendChild(right);
     list.appendChild(card);
   });
+  return true;
 }
+
 async function saveConfig() {
   await api('/api/config', {
     stage1Minutes: parseInt(document.getElementById('s1').value, 10) || 5,
     stage2Minutes: parseInt(document.getElementById('s2').value, 10) || 1,
-    stage2Action: document.getElementById('s2act').value
+    stage2Action: document.getElementById('s2act').value,
+    bedtimeEnabled: document.getElementById('btEn').checked,
+    bedtimeForceNow: document.getElementById('btForce').checked,
+    bedtimeStart: document.getElementById('btStart').value,
+    bedtimeEnd: document.getElementById('btEnd').value,
+    bedtimeIntensity: parseInt(document.getElementById('btInt').value, 10) || 45
   });
+  document.getElementById('saveMsg').textContent = 'Saved! TV updated immediately.';
+  setTimeout(() => { document.getElementById('saveMsg').textContent = ''; }, 2500);
   loadState();
 }
+
+(async function boot() {
+  // 1. Try existing HttpOnly session cookie first (no re-entering code on refresh!)
+  const ok = await loadState();
+  if (ok) return;
+  // 2. Otherwise check ?code=XXXXXX from QR code scan and auto-connect
+  const params = new URLSearchParams(window.location.search);
+  const qrCode = params.get('code');
+  if (qrCode) {
+    document.getElementById('code').value = qrCode;
+    await pair(qrCode);
+  }
+})();
 </script>
 </body>
 </html>"""
-    }
 }

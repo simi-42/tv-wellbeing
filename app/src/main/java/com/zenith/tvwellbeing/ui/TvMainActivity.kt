@@ -3,7 +3,10 @@ package com.zenith.tvwellbeing.ui
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -12,8 +15,10 @@ import androidx.recyclerview.widget.RecyclerView
 import com.zenith.tvwellbeing.R
 import com.zenith.tvwellbeing.data.WellbeingStore
 import com.zenith.tvwellbeing.service.LocalCompanionServer
+import com.zenith.tvwellbeing.service.TvWellbeingAccessibilityService
 import com.zenith.tvwellbeing.utils.DaltonizerHelper
 import com.zenith.tvwellbeing.utils.InstalledAppsHelper
+import com.zenith.tvwellbeing.utils.QrCodeHelper
 
 class TvMainActivity : AppCompatActivity() {
 
@@ -21,7 +26,10 @@ class TvMainActivity : AppCompatActivity() {
     private lateinit var tvStatusBanner: TextView
     private lateinit var tvSummarySubtitle: TextView
     private lateinit var btnCompanionToggle: Button
-    private var companionServer: LocalCompanionServer? = null
+    private lateinit var layoutQrCard: LinearLayout
+    private lateinit var ivCompanionQr: ImageView
+    private lateinit var tvQrUrl: TextView
+    private lateinit var tvQrCodeText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,6 +39,10 @@ class TvMainActivity : AppCompatActivity() {
         tvStatusBanner = findViewById(R.id.tvStatusBanner)
         tvSummarySubtitle = findViewById(R.id.tvSummarySubtitle)
         btnCompanionToggle = findViewById(R.id.btnCompanionToggle)
+        layoutQrCard = findViewById(R.id.layoutQrCard)
+        ivCompanionQr = findViewById(R.id.ivCompanionQr)
+        tvQrUrl = findViewById(R.id.tvQrUrl)
+        tvQrCodeText = findViewById(R.id.tvQrCodeText)
 
         val rv = findViewById<RecyclerView>(R.id.rvInstalledApps)
         rv.layoutManager = LinearLayoutManager(this)
@@ -51,29 +63,23 @@ class TvMainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        TvWellbeingAccessibilityService.isOwnActivityVisible = true
         WellbeingStore.ensureMidnightReset(this)
         refreshUi()
     }
 
-    override fun onDestroy() {
-        companionServer?.stop()
-        companionServer = null
-        super.onDestroy()
+    override fun onPause() {
+        TvWellbeingAccessibilityService.isOwnActivityVisible = false
+        super.onPause()
     }
 
     private fun toggleCompanionServer() {
-        val current = companionServer
-        if (current != null && current.isRunning()) {
-            current.stop()
-            companionServer = null
-            btnCompanionToggle.text = "Phone Setup: OFF"
+        if (LocalCompanionServer.isRunning()) {
+            LocalCompanionServer.stop()
         } else {
-            val server = LocalCompanionServer(applicationContext)
-            if (server.start()) {
-                companionServer = server
-                btnCompanionToggle.text = "Phone Setup: ON"
-            }
+            LocalCompanionServer.start(applicationContext)
         }
+        refreshCompanionUi()
         refreshStatusBanner()
     }
 
@@ -85,17 +91,39 @@ class TvMainActivity : AppCompatActivity() {
         val hrs = totalSecs / 3600
         val mins = (totalSecs % 3600) / 60
         val cfg = WellbeingStore.getGlobalConfig(this)
+        val btLabel = if (cfg.bedtimeForceNow) {
+            "Bedtime: ON (${cfg.bedtimeIntensity}%)"
+        } else if (cfg.bedtimeEnabled) {
+            "Bedtime: %02d:%02d–%02d:%02d".format(cfg.bedtimeStartHour, cfg.bedtimeStartMinute, cfg.bedtimeEndHour, cfg.bedtimeEndMinute)
+        } else {
+            "Bedtime: OFF"
+        }
         tvSummarySubtitle.text =
-            "Today: ${hrs}h ${mins}m · Stage 1: ${cfg.stage1Minutes}m toast · Stage 2: ${cfg.stage2Minutes}m ${cfg.stage2Action.name.lowercase().replace('_', ' ')}"
+            "Today: ${hrs}h ${mins}m · Stage 1: ${cfg.stage1Minutes}m · Stage 2: ${cfg.stage2Minutes}m · $btLabel"
 
+        refreshCompanionUi()
         refreshStatusBanner()
     }
 
+    private fun refreshCompanionUi() {
+        if (LocalCompanionServer.isRunning()) {
+            btnCompanionToggle.text = "Phone Setup: ON"
+            layoutQrCard.visibility = View.VISIBLE
+            val baseUrl = LocalCompanionServer.getLanBaseUrl()
+            val qrUrl = LocalCompanionServer.getQrPairUrl()
+            tvQrUrl.text = baseUrl
+            tvQrCodeText.text = "Code: ${LocalCompanionServer.pairingCode}"
+            ivCompanionQr.setImageBitmap(QrCodeHelper.generate(qrUrl, 360))
+        } else {
+            btnCompanionToggle.text = "Phone Setup: OFF"
+            layoutQrCard.visibility = View.GONE
+        }
+    }
+
     private fun refreshStatusBanner() {
-        val server = companionServer
-        if (server != null && server.isRunning()) {
+        if (LocalCompanionServer.isRunning()) {
             tvStatusBanner.text =
-                "Phone Companion Active · Open ${server.getLanAddress()} on your phone · Pairing Code: ${server.pairingCode}"
+                "Phone Companion Active · Scan the QR code or open ${LocalCompanionServer.getLanBaseUrl()} (Code: ${LocalCompanionServer.pairingCode})"
             tvStatusBanner.setTextColor(ContextCompat.getColor(this, R.color.tv_accent_green))
             return
         }
@@ -110,7 +138,7 @@ class TvMainActivity : AppCompatActivity() {
         if (!grayscaleOk) missing.add("Grayscale Permission (ADB)")
 
         if (missing.isEmpty()) {
-            tvStatusBanner.text = "All Android TV permissions active · 2-stage warnings, grayscale, and lockouts ready."
+            tvStatusBanner.text = "All Android TV permissions active · Timers, grayscale, bedtime filter, and lockouts ready."
             tvStatusBanner.setTextColor(ContextCompat.getColor(this, R.color.tv_accent_green))
         } else {
             tvStatusBanner.text = "Setup needed via Wi-Fi ADB: ${missing.joinToString(", ")}"

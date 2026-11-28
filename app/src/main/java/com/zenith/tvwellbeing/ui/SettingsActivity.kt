@@ -12,11 +12,25 @@ import androidx.appcompat.app.AppCompatActivity
 import com.zenith.tvwellbeing.R
 import com.zenith.tvwellbeing.data.Stage2Action
 import com.zenith.tvwellbeing.data.WellbeingStore
+import com.zenith.tvwellbeing.service.TvWellbeingAccessibilityService
 
 class SettingsActivity : AppCompatActivity() {
 
     private var stage1Mins = 5
     private var stage2Mins = 1
+    private var bedtimeStartTotalMins = 21 * 60
+    private var bedtimeEndTotalMins = 7 * 60
+    private var bedtimeIntensity = 45
+
+    override fun onResume() {
+        super.onResume()
+        TvWellbeingAccessibilityService.isOwnActivityVisible = true
+    }
+
+    override fun onPause() {
+        TvWellbeingAccessibilityService.isOwnActivityVisible = false
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +39,14 @@ class SettingsActivity : AppCompatActivity() {
         val current = WellbeingStore.getGlobalConfig(this)
         stage1Mins = current.stage1Minutes
         stage2Mins = current.stage2Minutes
+        bedtimeStartTotalMins = current.bedtimeStartHour * 60 + current.bedtimeStartMinute
+        bedtimeEndTotalMins = current.bedtimeEndHour * 60 + current.bedtimeEndMinute
+        bedtimeIntensity = current.bedtimeIntensity
+
+        val switchBedtime = findViewById<Switch>(R.id.switchBedtimeEnabled)
+        val switchBedtimeForce = findViewById<Switch>(R.id.switchBedtimeForceNow)
+        val tvBedtimeSchedule = findViewById<TextView>(R.id.tvBedtimeSchedule)
+        val tvBedtimeIntensity = findViewById<TextView>(R.id.tvBedtimeIntensity)
 
         val tvStage1 = findViewById<TextView>(R.id.tvStage1Title)
         val tvStage2 = findViewById<TextView>(R.id.tvStage2Title)
@@ -33,6 +55,8 @@ class SettingsActivity : AppCompatActivity() {
         val switchPin = findViewById<Switch>(R.id.switchRequirePin)
         val etPin = findViewById<EditText>(R.id.etOverridePin)
 
+        switchBedtime.isChecked = current.bedtimeEnabled
+        switchBedtimeForce.isChecked = current.bedtimeForceNow
         switchChime.isChecked = current.stage1ChimeEnabled
         switchPin.isChecked = current.requirePinForOverride
 
@@ -46,11 +70,43 @@ class SettingsActivity : AppCompatActivity() {
             }
         )
 
+        fun formatMins(total: Int): String {
+            val wrapped = ((total % 1440) + 1440) % 1440
+            return "%02d:%02d".format(wrapped / 60, wrapped % 60)
+        }
+
         fun refreshLabels() {
             tvStage1.text = "Stage 1 Warning Toast: $stage1Mins minutes before limit"
             tvStage2.text = "Stage 2 Wind-Down: $stage2Mins minute${if (stage2Mins == 1) "" else "s"} before limit"
+            tvBedtimeSchedule.text = "Schedule: ${formatMins(bedtimeStartTotalMins)} to ${formatMins(bedtimeEndTotalMins)} (local time)"
+            tvBedtimeIntensity.text = "Red / Warmth Intensity: $bedtimeIntensity%"
         }
         refreshLabels()
+
+        findViewById<Button>(R.id.btnBedtimeStartMinus).setOnClickListener {
+            bedtimeStartTotalMins = ((bedtimeStartTotalMins - 30) + 1440) % 1440
+            refreshLabels()
+        }
+        findViewById<Button>(R.id.btnBedtimeStartPlus).setOnClickListener {
+            bedtimeStartTotalMins = (bedtimeStartTotalMins + 30) % 1440
+            refreshLabels()
+        }
+        findViewById<Button>(R.id.btnBedtimeEndMinus).setOnClickListener {
+            bedtimeEndTotalMins = ((bedtimeEndTotalMins - 30) + 1440) % 1440
+            refreshLabels()
+        }
+        findViewById<Button>(R.id.btnBedtimeEndPlus).setOnClickListener {
+            bedtimeEndTotalMins = (bedtimeEndTotalMins + 30) % 1440
+            refreshLabels()
+        }
+        findViewById<Button>(R.id.btnIntensityMinus).setOnClickListener {
+            bedtimeIntensity = (bedtimeIntensity - 10).coerceAtLeast(10)
+            refreshLabels()
+        }
+        findViewById<Button>(R.id.btnIntensityPlus).setOnClickListener {
+            bedtimeIntensity = (bedtimeIntensity + 10).coerceAtMost(85)
+            refreshLabels()
+        }
 
         findViewById<Button>(R.id.btnStage1Minus).setOnClickListener {
             stage1Mins = (stage1Mins - 1).coerceAtLeast(2)
@@ -106,7 +162,14 @@ class SettingsActivity : AppCompatActivity() {
                     stage2Minutes = stage2Mins,
                     stage2Action = action,
                     requirePinForOverride = wantPin,
-                    pinSha256 = newPinHash
+                    pinSha256 = newPinHash,
+                    bedtimeEnabled = switchBedtime.isChecked,
+                    bedtimeForceNow = switchBedtimeForce.isChecked,
+                    bedtimeStartHour = bedtimeStartTotalMins / 60,
+                    bedtimeStartMinute = bedtimeStartTotalMins % 60,
+                    bedtimeEndHour = bedtimeEndTotalMins / 60,
+                    bedtimeEndMinute = bedtimeEndTotalMins % 60,
+                    bedtimeIntensity = bedtimeIntensity
                 )
             )
             Toast.makeText(this, "Settings saved.", Toast.LENGTH_SHORT).show()

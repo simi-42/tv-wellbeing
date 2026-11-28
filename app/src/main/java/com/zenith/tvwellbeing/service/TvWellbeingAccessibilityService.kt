@@ -2,6 +2,8 @@ package com.zenith.tvwellbeing.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -24,22 +26,34 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import com.zenith.tvwellbeing.R
+import com.zenith.tvwellbeing.data.GlobalWellbeingConfig
 import com.zenith.tvwellbeing.data.Stage2Action
 import com.zenith.tvwellbeing.data.WellbeingStore
 import com.zenith.tvwellbeing.utils.DaltonizerHelper
 import com.zenith.tvwellbeing.utils.InstalledAppsHelper
+import java.time.LocalTime
 
 class TvWellbeingAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var isOwnActivityVisible: Boolean = false
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var powerManager: PowerManager? = null
+    private var usageStatsManager: UsageStatsManager? = null
 
     private var currentForegroundPkg: String? = null
+    private var lockedPackageName: String? = null
     private var lastTickElapsedMs: Long = 0L
+    private var lastFallbackEventTimestamp: Long = 0L
 
     private var bannerView: View? = null
     private var dimOverlayView: View? = null
+    private var bedtimeOverlayView: View? = null
+    private var lastBedtimeColor: Int = 0
     private var lockOverlayView: View? = null
     private var isGrayscaleActive: Boolean = false
 
@@ -52,14 +66,30 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             WellbeingStore.ensureMidnightReset(applicationContext)
 
             val isScreenOn = powerManager?.isInteractive ?: true
-            val pkg = currentForegroundPkg
+            val cfg = WellbeingStore.getGlobalConfig(applicationContext)
 
             if (!isScreenOn) {
-                clearWindDownEffects()
-            } else if (pkg != null && lockOverlayView == null) {
-                val label = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
-                WellbeingStore.incrementUsage(applicationContext, pkg, label, deltaSeconds)
-                evaluatePackage(pkg)
+                clearAppWindDownEffects()
+                removeBedtimeOverlay()
+            } else {
+                updateBedtimeFilter(cfg)
+                pollForegroundFallback()
+
+                // If user unlocked or added +15m from Phone Companion while lock screen is showing, dismiss immediately
+                val lockedPkg = lockedPackageName
+                if (lockOverlayView != null && lockedPkg != null) {
+                    val lockedRule = WellbeingStore.getRule(applicationContext, lockedPkg)
+                    if (lockedRule == null || !lockedRule.isLockedNow()) {
+                        removeLockOverlay()
+                    }
+                }
+
+                val pkg = currentForegroundPkg
+                if (pkg != null && lockOverlayView == null) {
+                    val label = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
+                    WellbeingStore.incrementUsage(applicationContext, pkg, label, deltaSeconds)
+                    evaluatePackage(pkg, cfg)
+                }
             }
 
             handler.postDelayed(this, 1000L)
@@ -71,6 +101,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         WellbeingStore.init(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
 
         serviceInfo = AccessibilityServiceInfo().apply {
             eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
@@ -79,7 +110,6 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             notificationTimeout = 100
         }
 
-        // Always start in normal color state
         DaltonizerHelper.setGrayscaleEnabled(contentResolver, false)
         lastTickElapsedMs = SystemClock.elapsedRealtime()
         handler.postDelayed(tickRunnable, 1000L)
@@ -89,40 +119,115 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
 
-        // Safety guard: never track or lock essential TV system screens or our own UI
-        if (pkg == packageName || pkg in InstalledAppsHelper.PROTECTED_SYSTEM_PACKAGES) {
-            if (currentForegroundPkg != null) {
-                WellbeingStore.flush(applicationContext)
+        // CRITICAL FIX: Ignore our own floating overlays/banners/lock screens so they never
+        // clear grayscale or cause rapid lock-modal flashing!
+        if (pkg == packageName) {
+            if (isOwnActivityVisible) {
+                // User genuinely opened Zenith TV Wellbeing UI
+                if (currentForegroundPkg != null) WellbeingStore.flush(applicationContext)
+                currentForegroundPkg = null
+                clearAppWindDownEffects()
+                removeLockOverlay()
             }
+            return
+        }
+
+        // CRITICAL FIX: Ignore transient overlays (volume HUD, SystemUI, keyboard, voice search)
+        if (InstalledAppsHelper.isTransientPackage(pkg)) {
+            return
+        }
+
+        // User navigated to TV Home Launcher or TV Settings
+        if (pkg in InstalledAppsHelper.HOME_AND_SETTINGS_PACKAGES) {
+            if (currentForegroundPkg != null) WellbeingStore.flush(applicationContext)
             currentForegroundPkg = null
-            clearWindDownEffects()
+            lastFallbackEventTimestamp = System.currentTimeMillis()
+            clearAppWindDownEffects()
             removeLockOverlay()
+            return
+        }
+
+        // Lock screen is already protecting this exact app — keep it steady, no flashing
+        if (lockOverlayView != null && lockedPackageName == pkg) {
             return
         }
 
         if (pkg != currentForegroundPkg) {
             WellbeingStore.flush(applicationContext)
             currentForegroundPkg = pkg
-            clearWindDownEffects()
+            lastFallbackEventTimestamp = System.currentTimeMillis()
+            clearAppWindDownEffects()
             removeLockOverlay()
-            evaluatePackage(pkg)
+            evaluatePackage(pkg, WellbeingStore.getGlobalConfig(applicationContext))
         }
     }
 
-    private fun evaluatePackage(pkg: String) {
+    /**
+     * Secondary foreground check via UsageStatsManager for streaming apps that don't emit
+     * standard TYPE_WINDOW_STATE_CHANGED events on resume.
+     */
+    private fun pollForegroundFallback() {
+        val usm = usageStatsManager ?: return
+        val end = System.currentTimeMillis()
+        val start = maxOf(lastFallbackEventTimestamp + 1L, end - 5000L)
+        if (start >= end) return
+        val events = runCatching { usm.queryEvents(start, end) }.getOrNull() ?: return
+        val ev = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTs: Long = lastFallbackEventTimestamp
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            @Suppress("DEPRECATION")
+            val isResumed = ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND || ev.eventType == 1
+            if (isResumed && !ev.packageName.isNullOrBlank() && ev.timeStamp > latestTs) {
+                latestPkg = ev.packageName
+                latestTs = ev.timeStamp
+            }
+        }
+
+        val pkg = latestPkg ?: return
+        lastFallbackEventTimestamp = latestTs
+
+        if (pkg == packageName) {
+            if (isOwnActivityVisible) {
+                currentForegroundPkg = null
+                clearAppWindDownEffects()
+                removeLockOverlay()
+            }
+            return
+        }
+        if (InstalledAppsHelper.isTransientPackage(pkg)) return
+        if (pkg in InstalledAppsHelper.HOME_AND_SETTINGS_PACKAGES) {
+            if (currentForegroundPkg != null) {
+                WellbeingStore.flush(applicationContext)
+                currentForegroundPkg = null
+                clearAppWindDownEffects()
+                removeLockOverlay()
+            }
+            return
+        }
+
+        if (pkg != currentForegroundPkg) {
+            currentForegroundPkg = pkg
+            clearAppWindDownEffects()
+            if (lockedPackageName != pkg) removeLockOverlay()
+            evaluatePackage(pkg, WellbeingStore.getGlobalConfig(applicationContext))
+        }
+    }
+
+    private fun evaluatePackage(pkg: String, cfg: GlobalWellbeingConfig) {
         if (pkg == packageName || pkg in InstalledAppsHelper.PROTECTED_SYSTEM_PACKAGES) return
 
         val rule = WellbeingStore.getRule(applicationContext, pkg) ?: run {
-            clearWindDownEffects()
+            clearAppWindDownEffects()
             return
         }
 
         if (rule.dailyLimitMinutes <= 0 || rule.unlockedForToday) {
-            clearWindDownEffects()
+            clearAppWindDownEffects()
             return
         }
 
-        val cfg = WellbeingStore.getGlobalConfig(applicationContext)
         val remaining = rule.remainingSeconds()
         val stage1Secs = cfg.stage1Minutes * 60
         val stage2Secs = cfg.stage2Minutes * 60
@@ -130,7 +235,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
 
         // Stage 3: Expired -> Hard Lock
         if (remaining <= 0) {
-            clearWindDownEffects()
+            clearAppWindDownEffects()
             showLockOverlay(rule.appName, pkg, rule.dailyLimitMinutes)
             return
         }
@@ -154,8 +259,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Not in Stage 2: make sure color & brightness are normal
-        clearWindDownEffects()
+        clearAppWindDownEffects()
 
         // Stage 1: Heads-up Toast Banner (default 5 mins before limit)
         if (remaining <= stage1Secs && !rule.stage1NotifiedToday) {
@@ -169,6 +273,71 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         }
     }
 
+    // =========================================================================
+    // Whole-TV Bedtime Mode (Warm / Red Blue-Light Filter)
+    // =========================================================================
+    private fun isBedtimeActiveNow(cfg: GlobalWellbeingConfig): Boolean {
+        if (cfg.bedtimeForceNow) return true
+        if (!cfg.bedtimeEnabled) return false
+        val nowMins = LocalTime.now().let { it.hour * 60 + it.minute }
+        val startMins = cfg.bedtimeStartHour * 60 + cfg.bedtimeStartMinute
+        val endMins = cfg.bedtimeEndHour * 60 + cfg.bedtimeEndMinute
+        return if (startMins <= endMins) {
+            nowMins in startMins until endMins
+        } else {
+            // Overnight window e.g. 21:00 -> 07:00
+            nowMins >= startMins || nowMins < endMins
+        }
+    }
+
+    private fun updateBedtimeFilter(cfg: GlobalWellbeingConfig) {
+        if (!isBedtimeActiveNow(cfg) || !Settings.canDrawOverlays(this)) {
+            removeBedtimeOverlay()
+            return
+        }
+        val intensity = cfg.bedtimeIntensity.coerceIn(10, 85)
+        val alpha = (intensity * 2.15f).toInt().coerceIn(24, 185)
+        val green = (145 - intensity * 1.45f).toInt().coerceIn(15, 130)
+        val warmColor = Color.argb(alpha, 255, green, 0)
+
+        val existing = bedtimeOverlayView
+        if (existing != null) {
+            if (warmColor != lastBedtimeColor) {
+                existing.setBackgroundColor(warmColor)
+                lastBedtimeColor = warmColor
+            }
+            return
+        }
+
+        val view = View(this).apply { setBackgroundColor(warmColor) }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        runCatching {
+            windowManager?.addView(view, params)
+            bedtimeOverlayView = view
+            lastBedtimeColor = warmColor
+        }
+    }
+
+    private fun removeBedtimeOverlay() {
+        bedtimeOverlayView?.let {
+            runCatching { windowManager?.removeView(it) }
+            bedtimeOverlayView = null
+            lastBedtimeColor = 0
+        }
+    }
+
+    // =========================================================================
+    // Stage 2 App Wind-Down Effects
+    // =========================================================================
     private fun applyStage2Effect(action: Stage2Action) {
         when (action) {
             Stage2Action.GRAYSCALE -> {
@@ -178,7 +347,6 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
                     if (ok) {
                         isGrayscaleActive = true
                     } else {
-                        // Graceful fallback to screen dimming if WRITE_SECURE_SETTINGS wasn't granted
                         showDimOverlay()
                     }
                 }
@@ -188,12 +356,12 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
                 showDimOverlay()
             }
             Stage2Action.BANNER_ONLY -> {
-                clearWindDownEffects()
+                clearAppWindDownEffects()
             }
         }
     }
 
-    private fun clearWindDownEffects() {
+    private fun clearAppWindDownEffects() {
         restoreNormalColor()
         removeDimOverlay()
     }
@@ -207,9 +375,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
 
     private fun showDimOverlay() {
         if (dimOverlayView != null || !Settings.canDrawOverlays(this)) return
-        val scrim = View(this).apply {
-            setBackgroundColor(Color.argb(128, 0, 0, 0))
-        }
+        val scrim = View(this).apply { setBackgroundColor(Color.argb(128, 0, 0, 0)) }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -269,9 +435,9 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     private fun showLockOverlay(appName: String, pkg: String, limitMins: Int) {
-        if (lockOverlayView != null) return
+        if (lockOverlayView != null && lockedPackageName == pkg) return
+        removeLockOverlay()
 
-        // If overlay permission is missing, still enforce lockout by sending TV Home
         if (!Settings.canDrawOverlays(this)) {
             Toast.makeText(this, "$appName is paused for today.", Toast.LENGTH_LONG).show()
             performGlobalAction(GLOBAL_ACTION_HOME)
@@ -300,9 +466,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         val btnHome = view.findViewById<Button>(R.id.btnLockHome)
         val btnOverride = view.findViewById<Button>(R.id.btnLockOverride)
 
-        if (pinRequired) {
-            etPin.visibility = View.VISIBLE
-        }
+        if (pinRequired) etPin.visibility = View.VISIBLE
 
         btnHome.setOnClickListener { exitToTvHome() }
 
@@ -325,7 +489,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_FULLSCREEN,
+            WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
@@ -334,6 +498,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         runCatching {
             windowManager?.addView(view, params)
             lockOverlayView = view
+            lockedPackageName = pkg
             btnHome.requestFocus()
         }.onFailure {
             performGlobalAction(GLOBAL_ACTION_HOME)
@@ -342,19 +507,21 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
 
     private fun exitToTvHome() {
         removeLockOverlay()
-        clearWindDownEffects()
+        clearAppWindDownEffects()
         currentForegroundPkg = null
+        performGlobalAction(GLOBAL_ACTION_HOME)
         val home = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
-        startActivity(home)
+        runCatching { startActivity(home) }
     }
 
     private fun removeLockOverlay() {
         lockOverlayView?.let {
             runCatching { windowManager?.removeView(it) }
             lockOverlayView = null
+            lockedPackageName = null
         }
     }
 
@@ -368,7 +535,8 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        clearWindDownEffects()
+        clearAppWindDownEffects()
+        removeBedtimeOverlay()
         removeFloatingBanner()
         removeLockOverlay()
     }
@@ -376,7 +544,8 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         WellbeingStore.flush(applicationContext)
-        clearWindDownEffects()
+        clearAppWindDownEffects()
+        removeBedtimeOverlay()
         removeFloatingBanner()
         removeLockOverlay()
         super.onDestroy()

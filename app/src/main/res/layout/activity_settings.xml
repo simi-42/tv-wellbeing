@@ -13,7 +13,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Warning Stages &amp; Protection Rules"
+            android:text="Warning Stages, Bedtime Mode &amp; PIN"
             android:textColor="@color/tv_text_primary"
             android:textSize="24sp"
             android:textStyle="bold" />
@@ -23,9 +23,135 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="20dp"
-            android:text="Configure the 2 warning stages before apps lock and optional override PIN."
+            android:text="Configure 2-stage app alerts, whole-TV warm Bedtime blue-light filter, and optional override PIN."
             android:textColor="@color/tv_text_secondary"
             android:textSize="14sp" />
+
+        <!-- Whole-TV Bedtime Mode (Warm / Red Blue-Light Filter) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="@color/tv_surface"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Whole-TV Bedtime Mode (Warm / Red Blue-Light Filter)"
+                android:textColor="#FB923C"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/switchBedtimeEnabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="Enable scheduled Bedtime warm screen filter"
+                android:textColor="@color/tv_text_primary" />
+
+            <Switch
+                android:id="@+id/switchBedtimeForceNow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Force warm filter ON right now (preview intensity)"
+                android:textColor="@color/tv_text_primary" />
+
+            <TextView
+                android:id="@+id/tvBedtimeSchedule"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Schedule: 21:00 to 07:00 (local time)"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnBedtimeStartMinus"
+                    android:layout_width="115dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="Start -30m"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnBedtimeStartPlus"
+                    android:layout_width="115dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="16dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="Start +30m"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnBedtimeEndMinus"
+                    android:layout_width="115dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="End -30m"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnBedtimeEndPlus"
+                    android:layout_width="115dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="End +30m"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvBedtimeIntensity"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Red / Warmth Intensity: 45%"
+                android:textColor="@color/tv_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnIntensityMinus"
+                    android:layout_width="120dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="-10% Warmth"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnIntensityPlus"
+                    android:layout_width="120dp"
+                    android:layout_height="38dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="+10% Warmth"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Stage 1 -->
         <LinearLayout

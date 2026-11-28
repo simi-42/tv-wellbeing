@@ -27,57 +27,107 @@
             android:textColor="@color/tv_text_secondary"
             android:textSize="14sp" />
 
-        <!-- Daily Limit Picker -->
         <TextView
             android:id="@+id/tvDialogLimitLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Daily Limit: No limit"
             android:textColor="@color/tv_text_primary"
-            android:textSize="15sp"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
+        <!-- Granular Timer Controls Row 1 (-15, -5, -1) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:layout_marginBottom="16dp"
             android:orientation="horizontal">
 
             <Button
-                android:id="@+id/btnLimitMinus"
+                android:id="@+id/btnLimitMinus15"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/tv_button_secondary_bg"
-                android:text="-15 min"
+                android:text="-15m"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_text_primary" />
 
             <Button
-                android:id="@+id/btnLimitPlus"
+                android:id="@+id/btnLimitMinus5"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/tv_button_secondary_bg"
-                android:text="+15 min"
+                android:text="-5m"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnLimitMinus1"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="-1m"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+        </LinearLayout>
+
+        <!-- Granular Timer Controls Row 2 (+1, +5, +15, Clear) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="16dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLimitPlus1"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="+1m"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnLimitPlus5"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="+5m"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnLimitPlus15"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="+15m"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_text_primary" />
 
             <Button
                 android:id="@+id/btnLimitClear"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_weight="1"
                 android:background="@drawable/tv_button_secondary_bg"
-                android:text="No Limit"
+                android:text="Clear"
                 android:textAllCaps="false"
                 android:textColor="@color/tv_accent_red" />
         </LinearLayout>
 
-        <!-- Per-app Custom Stage Override -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -93,7 +143,6 @@
             android:layout_marginTop="6dp"
             android:layout_marginBottom="16dp" />
 
-        <!-- Failsafe Overrides Section -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -131,7 +180,6 @@
                 android:textColor="@color/tv_accent_green" />
         </LinearLayout>
 
-        <!-- Save / Cancel -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

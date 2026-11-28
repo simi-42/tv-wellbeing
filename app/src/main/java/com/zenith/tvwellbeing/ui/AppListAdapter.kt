@@ -1,6 +1,8 @@
 package com.zenith.tvwellbeing.ui
 
 import android.content.Context
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +20,8 @@ class AppListAdapter(
     private val onClick: (InstalledTvApp) -> Unit
 ) : RecyclerView.Adapter<AppListAdapter.AppViewHolder>() {
 
+    private val grayscaleFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+
     class AppViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val icon: ImageView = view.findViewById(R.id.ivAppIcon)
         val name: TextView = view.findViewById(R.id.tvAppName)
@@ -34,8 +38,18 @@ class AppListAdapter(
     override fun onBindViewHolder(holder: AppViewHolder, position: Int) {
         val app = items[position]
         val rule = WellbeingStore.getRule(context, app.packageName)
+        val isLocked = rule?.isLockedNow() == true
 
         holder.icon.setImageDrawable(app.icon)
+        // Turn expired app icon grayscale inside the TV app list
+        if (isLocked) {
+            holder.icon.colorFilter = grayscaleFilter
+            holder.icon.alpha = 0.5f
+        } else {
+            holder.icon.colorFilter = null
+            holder.icon.alpha = 1.0f
+        }
+
         holder.name.text = app.label
         holder.pkg.text = app.packageName
 
@@ -49,7 +63,7 @@ class AppListAdapter(
                     holder.status.text = "Unlocked for today"
                     holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_green))
                 }
-                rule?.isLockedNow() == true -> {
+                isLocked -> {
                     holder.status.text = "PAUSED · Limit reached"
                     holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_red))
                 }

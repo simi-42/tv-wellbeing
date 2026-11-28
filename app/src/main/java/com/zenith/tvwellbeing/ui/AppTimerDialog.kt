@@ -33,7 +33,7 @@ object AppTimerDialog {
             tvLimitLabel.text = if (selectedLimit <= 0) {
                 "Daily Limit: No limit"
             } else {
-                "Daily Limit: $selectedLimit minutes"
+                "Daily Limit: $selectedLimit minute${if (selectedLimit == 1) "" else "s"}"
             }
         }
         refreshLimitText()
@@ -58,14 +58,17 @@ object AppTimerDialog {
             .setView(view)
             .create()
 
-        view.findViewById<Button>(R.id.btnLimitMinus).setOnClickListener {
-            selectedLimit = (selectedLimit - 15).coerceAtLeast(0)
+        fun adjust(delta: Int) {
+            selectedLimit = (selectedLimit + delta).coerceIn(0, 480)
             refreshLimitText()
         }
-        view.findViewById<Button>(R.id.btnLimitPlus).setOnClickListener {
-            selectedLimit = (selectedLimit + 15).coerceAtMost(480)
-            refreshLimitText()
-        }
+
+        view.findViewById<Button>(R.id.btnLimitMinus15).setOnClickListener { adjust(-15) }
+        view.findViewById<Button>(R.id.btnLimitMinus5).setOnClickListener { adjust(-5) }
+        view.findViewById<Button>(R.id.btnLimitMinus1).setOnClickListener { adjust(-1) }
+        view.findViewById<Button>(R.id.btnLimitPlus1).setOnClickListener { adjust(1) }
+        view.findViewById<Button>(R.id.btnLimitPlus5).setOnClickListener { adjust(5) }
+        view.findViewById<Button>(R.id.btnLimitPlus15).setOnClickListener { adjust(15) }
         view.findViewById<Button>(R.id.btnLimitClear).setOnClickListener {
             selectedLimit = 0
             refreshLimitText()
@@ -85,9 +88,7 @@ object AppTimerDialog {
             dialog.dismiss()
         }
 
-        view.findViewById<Button>(R.id.btnDialogCancel).setOnClickListener {
-            dialog.dismiss()
-        }
+        view.findViewById<Button>(R.id.btnDialogCancel).setOnClickListener { dialog.dismiss() }
 
         view.findViewById<Button>(R.id.btnDialogSave).setOnClickListener {
             val customAction = when (spinner.selectedItemPosition) {

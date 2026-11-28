@@ -13,17 +13,32 @@ data class InstalledTvApp(
 
 object InstalledAppsHelper {
 
-    val PROTECTED_SYSTEM_PACKAGES = setOf(
+    val HOME_AND_SETTINGS_PACKAGES = setOf(
         "com.android.tv.settings",
         "com.android.settings",
         "com.google.android.tvlauncher",
         "com.google.android.apps.tv.launcherx",
         "com.google.android.leanbacklauncher",
-        "com.android.systemui",
         "com.android.packageinstaller",
-        "com.google.android.packageinstaller",
         "com.android.vending"
     )
+
+    val TRANSIENT_OVERLAY_PACKAGES = setOf(
+        "com.android.systemui",
+        "android",
+        "com.google.android.inputmethod.latin",
+        "com.google.android.katniss",
+        "com.google.android.tts",
+        "com.google.android.gms"
+    )
+
+    val PROTECTED_SYSTEM_PACKAGES = HOME_AND_SETTINGS_PACKAGES + TRANSIENT_OVERLAY_PACKAGES
+
+    fun isTransientPackage(pkg: String): Boolean {
+        if (pkg in TRANSIENT_OVERLAY_PACKAGES) return true
+        val lower = pkg.lowercase()
+        return lower.contains("inputmethod") || lower.contains("keyboard") || lower.contains("systemui")
+    }
 
     fun loadLaunchableApps(context: Context): List<InstalledTvApp> {
         val pm = context.packageManager
