@@ -11,6 +11,7 @@ import android.widget.Toast
 import com.zenith.tvwellbeing.R
 import com.zenith.tvwellbeing.data.Stage2Action
 import com.zenith.tvwellbeing.data.WellbeingStore
+import com.zenith.tvwellbeing.service.TvWellbeingAccessibilityService
 import com.zenith.tvwellbeing.utils.InstalledTvApp
 
 object AppTimerDialog {
@@ -24,10 +25,17 @@ object AppTimerDialog {
         val tvUsage = view.findViewById<TextView>(R.id.tvDialogUsageInfo)
         val tvLimitLabel = view.findViewById<TextView>(R.id.tvDialogLimitLabel)
         val spinner = view.findViewById<Spinner>(R.id.spinnerAppStage2Action)
+        val btnTogglePriority = view.findViewById<Button>(R.id.btnTogglePriority)
 
         tvTitle.text = app.label
         val usedMins = (existing?.usedSecondsToday ?: 0) / 60
-        tvUsage.text = "Used today: ${usedMins} min · Package: ${app.packageName}"
+        tvUsage.text = "Used today: ${usedMins}m · 14-day usage: ${app.recentUsageMinutes}m"
+
+        btnTogglePriority.text = if (app.isPriority) {
+            "Remove from Priority Group"
+        } else {
+            "Pin to Priority Group"
+        }
 
         fun refreshLimitText() {
             tvLimitLabel.text = if (selectedLimit <= 0) {
@@ -74,8 +82,21 @@ object AppTimerDialog {
             refreshLimitText()
         }
 
+        btnTogglePriority.setOnClickListener {
+            val nextPinned = !app.isPriority
+            WellbeingStore.setPriorityOverride(context, app.packageName, nextPinned)
+            Toast.makeText(
+                context,
+                if (nextPinned) "${app.label} pinned to Priority group" else "${app.label} moved to Other Apps",
+                Toast.LENGTH_SHORT
+            ).show()
+            onUpdated()
+            dialog.dismiss()
+        }
+
         view.findViewById<Button>(R.id.btnGrace15).setOnClickListener {
             WellbeingStore.grantGraceMinutes(context, app.packageName, 15)
+            TvWellbeingAccessibilityService.requestImmediateRefresh()
             Toast.makeText(context, "Added +15m grace for ${app.label}", Toast.LENGTH_SHORT).show()
             onUpdated()
             dialog.dismiss()
@@ -83,6 +104,7 @@ object AppTimerDialog {
 
         view.findViewById<Button>(R.id.btnUnlockToday).setOnClickListener {
             WellbeingStore.unlockForRestOfToday(context, app.packageName)
+            TvWellbeingAccessibilityService.requestImmediateRefresh()
             Toast.makeText(context, "${app.label} unlocked for today", Toast.LENGTH_SHORT).show()
             onUpdated()
             dialog.dismiss()
@@ -98,6 +120,7 @@ object AppTimerDialog {
                 else -> null
             }
             WellbeingStore.upsertRule(context, app.packageName, app.label, selectedLimit, customAction)
+            TvWellbeingAccessibilityService.requestImmediateRefresh()
             Toast.makeText(
                 context,
                 if (selectedLimit > 0) "${app.label} set to ${selectedLimit}m/day" else "${app.label} limit removed",

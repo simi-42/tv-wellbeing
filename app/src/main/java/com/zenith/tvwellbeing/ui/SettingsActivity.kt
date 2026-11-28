@@ -83,29 +83,56 @@ class SettingsActivity : AppCompatActivity() {
         }
         refreshLabels()
 
+        // Apply Bedtime changes LIVE immediately so user sees the warm/red filter right away!
+        fun applyBedtimeLive() {
+            val latest = WellbeingStore.getGlobalConfig(this)
+            WellbeingStore.saveGlobalConfig(
+                this,
+                latest.copy(
+                    bedtimeEnabled = switchBedtime.isChecked,
+                    bedtimeForceNow = switchBedtimeForce.isChecked,
+                    bedtimeStartHour = bedtimeStartTotalMins / 60,
+                    bedtimeStartMinute = bedtimeStartTotalMins % 60,
+                    bedtimeEndHour = bedtimeEndTotalMins / 60,
+                    bedtimeEndMinute = bedtimeEndTotalMins % 60,
+                    bedtimeIntensity = bedtimeIntensity
+                )
+            )
+            TvWellbeingAccessibilityService.requestImmediateRefresh()
+        }
+
+        switchBedtime.setOnCheckedChangeListener { _, _ -> applyBedtimeLive() }
+        switchBedtimeForce.setOnCheckedChangeListener { _, _ -> applyBedtimeLive() }
+
         findViewById<Button>(R.id.btnBedtimeStartMinus).setOnClickListener {
             bedtimeStartTotalMins = ((bedtimeStartTotalMins - 30) + 1440) % 1440
             refreshLabels()
+            applyBedtimeLive()
         }
         findViewById<Button>(R.id.btnBedtimeStartPlus).setOnClickListener {
             bedtimeStartTotalMins = (bedtimeStartTotalMins + 30) % 1440
             refreshLabels()
+            applyBedtimeLive()
         }
         findViewById<Button>(R.id.btnBedtimeEndMinus).setOnClickListener {
             bedtimeEndTotalMins = ((bedtimeEndTotalMins - 30) + 1440) % 1440
             refreshLabels()
+            applyBedtimeLive()
         }
         findViewById<Button>(R.id.btnBedtimeEndPlus).setOnClickListener {
             bedtimeEndTotalMins = (bedtimeEndTotalMins + 30) % 1440
             refreshLabels()
+            applyBedtimeLive()
         }
         findViewById<Button>(R.id.btnIntensityMinus).setOnClickListener {
             bedtimeIntensity = (bedtimeIntensity - 10).coerceAtLeast(10)
             refreshLabels()
+            applyBedtimeLive()
         }
         findViewById<Button>(R.id.btnIntensityPlus).setOnClickListener {
             bedtimeIntensity = (bedtimeIntensity + 10).coerceAtMost(85)
             refreshLabels()
+            applyBedtimeLive()
         }
 
         findViewById<Button>(R.id.btnStage1Minus).setOnClickListener {
@@ -141,14 +168,15 @@ class SettingsActivity : AppCompatActivity() {
                 else -> Stage2Action.GRAYSCALE
             }
 
+            val latest = WellbeingStore.getGlobalConfig(this)
             val typedPin = etPin.text?.toString()?.trim() ?: ""
             val wantPin = switchPin.isChecked
             val newPinHash = if (!wantPin) {
                 ""
             } else if (typedPin.length == 4 && typedPin.all { it.isDigit() }) {
                 WellbeingStore.hashPin(typedPin)
-            } else if (current.pinSha256.isNotBlank()) {
-                current.pinSha256
+            } else if (latest.pinSha256.isNotBlank()) {
+                latest.pinSha256
             } else {
                 Toast.makeText(this, "Enter a 4-digit PIN to enable PIN protection.", Toast.LENGTH_LONG).show()
                 return@setOnClickListener
@@ -156,7 +184,7 @@ class SettingsActivity : AppCompatActivity() {
 
             WellbeingStore.saveGlobalConfig(
                 this,
-                current.copy(
+                latest.copy(
                     stage1Minutes = stage1Mins,
                     stage1ChimeEnabled = switchChime.isChecked,
                     stage2Minutes = stage2Mins,
@@ -172,6 +200,7 @@ class SettingsActivity : AppCompatActivity() {
                     bedtimeIntensity = bedtimeIntensity
                 )
             )
+            TvWellbeingAccessibilityService.requestImmediateRefresh()
             Toast.makeText(this, "Settings saved.", Toast.LENGTH_SHORT).show()
             finish()
         }

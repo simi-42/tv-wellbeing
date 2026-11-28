@@ -14,7 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.Settings
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -38,6 +38,15 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var isOwnActivityVisible: Boolean = false
+
+        @Volatile
+        private var activeInstance: TvWellbeingAccessibilityService? = null
+
+        fun requestImmediateRefresh() {
+            activeInstance?.let { svc ->
+                svc.handler.post { svc.applyImmediateStateRefresh() }
+            }
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -51,9 +60,12 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     private var lastFallbackEventTimestamp: Long = 0L
 
     private var bannerView: View? = null
+    private var grayscaleKeeperView: View? = null
     private var dimOverlayView: View? = null
     private var bedtimeOverlayView: View? = null
     private var lastBedtimeColor: Int = 0
+    private var lastBedtimeNightActive: Boolean = false
+    private var lastBedtimeNightIntensity: Int = -1
     private var lockOverlayView: View? = null
     private var isGrayscaleActive: Boolean = false
 
@@ -96,8 +108,27 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun applyImmediateStateRefresh() {
+        val isScreenOn = powerManager?.isInteractive ?: true
+        val cfg = WellbeingStore.getGlobalConfig(applicationContext)
+        if (!isScreenOn) {
+            removeBedtimeOverlay()
+            return
+        }
+        updateBedtimeFilter(cfg)
+
+        val lockedPkg = lockedPackageName
+        if (lockOverlayView != null && lockedPkg != null) {
+            val lockedRule = WellbeingStore.getRule(applicationContext, lockedPkg)
+            if (lockedRule == null || !lockedRule.isLockedNow()) {
+                removeLockOverlay()
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeInstance = this
         WellbeingStore.init(applicationContext)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -112,27 +143,41 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
 
         DaltonizerHelper.setGrayscaleEnabled(contentResolver, false)
         lastTickElapsedMs = SystemClock.elapsedRealtime()
+        applyImmediateStateRefresh()
         handler.postDelayed(tickRunnable, 1000L)
+    }
+
+    /**
+     * Adds an overlay using TYPE_ACCESSIBILITY_OVERLAY (trusted system layer that does NOT
+     * require SYSTEM_ALERT_WINDOW and works reliably on Android TV 8-14), falling back to
+     * TYPE_APPLICATION_OVERLAY only if needed.
+     */
+    private fun addTrustedOverlay(view: View, params: WindowManager.LayoutParams): Boolean {
+        val wm = windowManager ?: return false
+        params.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        val addedPrimary = runCatching { wm.addView(view, params) }.isSuccess
+        if (addedPrimary) return true
+        params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        return runCatching { wm.addView(view, params) }.isSuccess
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
 
-        // CRITICAL FIX: Ignore our own floating overlays/banners/lock screens so they never
-        // clear grayscale or cause rapid lock-modal flashing!
+        // Ignore our own floating overlays/banners/lock screens so they never clear grayscale or cause flashing
         if (pkg == packageName) {
             if (isOwnActivityVisible) {
-                // User genuinely opened Zenith TV Wellbeing UI
                 if (currentForegroundPkg != null) WellbeingStore.flush(applicationContext)
                 currentForegroundPkg = null
+                lastFallbackEventTimestamp = System.currentTimeMillis()
                 clearAppWindDownEffects()
                 removeLockOverlay()
             }
             return
         }
 
-        // CRITICAL FIX: Ignore transient overlays (volume HUD, SystemUI, keyboard, voice search)
+        // Ignore transient overlays (volume HUD, SystemUI, keyboard, voice search)
         if (InstalledAppsHelper.isTransientPackage(pkg)) {
             return
         }
@@ -162,10 +207,6 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         }
     }
 
-    /**
-     * Secondary foreground check via UsageStatsManager for streaming apps that don't emit
-     * standard TYPE_WINDOW_STATE_CHANGED events on resume.
-     */
     private fun pollForegroundFallback() {
         val usm = usageStatsManager ?: return
         val end = System.currentTimeMillis()
@@ -261,7 +302,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
 
         clearAppWindDownEffects()
 
-        // Stage 1: Heads-up Toast Banner (default 5 mins before limit)
+        // Stage 1: Heads-up Banner (default 5 mins before limit)
         if (remaining <= stage1Secs && !rule.stage1NotifiedToday) {
             WellbeingStore.markStage1Notified(applicationContext, pkg)
             val minsLeft = maxOf(1, (remaining + 59) / 60)
@@ -274,7 +315,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     // =========================================================================
-    // Whole-TV Bedtime Mode (Warm / Red Blue-Light Filter)
+    // Whole-TV Bedtime Mode (Warm / Red Blue-Light Filter via TYPE_ACCESSIBILITY_OVERLAY + Native Night Display)
     // =========================================================================
     private fun isBedtimeActiveNow(cfg: GlobalWellbeingConfig): Boolean {
         if (cfg.bedtimeForceNow) return true
@@ -285,20 +326,27 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         return if (startMins <= endMins) {
             nowMins in startMins until endMins
         } else {
-            // Overnight window e.g. 21:00 -> 07:00
             nowMins >= startMins || nowMins < endMins
         }
     }
 
     private fun updateBedtimeFilter(cfg: GlobalWellbeingConfig) {
-        if (!isBedtimeActiveNow(cfg) || !Settings.canDrawOverlays(this)) {
+        if (!isBedtimeActiveNow(cfg)) {
             removeBedtimeOverlay()
             return
         }
         val intensity = cfg.bedtimeIntensity.coerceIn(10, 85)
-        val alpha = (intensity * 2.15f).toInt().coerceIn(24, 185)
-        val green = (145 - intensity * 1.45f).toInt().coerceIn(15, 130)
+        // Rich zero-blue warm amber -> deep red filter
+        val alpha = (35 + intensity * 2.15f).toInt().coerceIn(45, 215)
+        val green = (115 - intensity * 1.35f).toInt().coerceIn(0, 110)
         val warmColor = Color.argb(alpha, 255, green, 0)
+
+        // Bonus native Android Night Display hardware warmth if supported by TV firmware
+        if (!lastBedtimeNightActive || lastBedtimeNightIntensity != intensity) {
+            DaltonizerHelper.setNightDisplay(contentResolver, true, intensity)
+            lastBedtimeNightActive = true
+            lastBedtimeNightIntensity = intensity
+        }
 
         val existing = bedtimeOverlayView
         if (existing != null) {
@@ -313,15 +361,14 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        runCatching {
-            windowManager?.addView(view, params)
+        if (addTrustedOverlay(view, params)) {
             bedtimeOverlayView = view
             lastBedtimeColor = warmColor
         }
@@ -333,6 +380,11 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             bedtimeOverlayView = null
             lastBedtimeColor = 0
         }
+        if (lastBedtimeNightActive) {
+            DaltonizerHelper.setNightDisplay(contentResolver, false, 45)
+            lastBedtimeNightActive = false
+            lastBedtimeNightIntensity = -1
+        }
     }
 
     // =========================================================================
@@ -342,14 +394,20 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         when (action) {
             Stage2Action.GRAYSCALE -> {
                 removeDimOverlay()
-                if (!isGrayscaleActive) {
+                // Re-assert Daltonizer if not yet active OR if TV firmware reset it
+                if (!isGrayscaleActive || !DaltonizerHelper.isGrayscaleCurrentlyOn(contentResolver)) {
                     val ok = DaltonizerHelper.setGrayscaleEnabled(contentResolver, true)
                     if (ok) {
                         isGrayscaleActive = true
                     } else {
                         showDimOverlay()
+                        return
                     }
                 }
+                // CRITICAL FIX: Keep an invisible TYPE_ACCESSIBILITY_OVERLAY active during Stage 2
+                // so Android TV's SurfaceFlinger stays in GPU composition mode (preventing HWC video
+                // planes from snapping back to full color as soon as the Stage 2 toast disappears!).
+                ensureGrayscaleKeeperOverlay()
             }
             Stage2Action.DIM -> {
                 restoreNormalColor()
@@ -361,12 +419,40 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun ensureGrayscaleKeeperOverlay() {
+        if (grayscaleKeeperView != null) return
+        val keeper = View(this).apply {
+            // 0.8% opacity (alpha=2) — invisible to the eye, keeps GPU composition active for grayscale
+            setBackgroundColor(Color.argb(2, 0, 0, 0))
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        if (addTrustedOverlay(keeper, params)) {
+            grayscaleKeeperView = keeper
+        }
+    }
+
+    private fun removeGrayscaleKeeperOverlay() {
+        grayscaleKeeperView?.let {
+            runCatching { windowManager?.removeView(it) }
+            grayscaleKeeperView = null
+        }
+    }
+
     private fun clearAppWindDownEffects() {
         restoreNormalColor()
         removeDimOverlay()
     }
 
     private fun restoreNormalColor() {
+        removeGrayscaleKeeperOverlay()
         if (isGrayscaleActive) {
             DaltonizerHelper.setGrayscaleEnabled(contentResolver, false)
             isGrayscaleActive = false
@@ -374,19 +460,18 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     private fun showDimOverlay() {
-        if (dimOverlayView != null || !Settings.canDrawOverlays(this)) return
+        if (dimOverlayView != null) return
         val scrim = View(this).apply { setBackgroundColor(Color.argb(128, 0, 0, 0)) }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        runCatching {
-            windowManager?.addView(scrim, params)
+        if (addTrustedOverlay(scrim, params)) {
             dimOverlayView = scrim
         }
     }
@@ -399,19 +484,16 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     private fun showFloatingBanner(title: String, message: String) {
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "$title — $message", Toast.LENGTH_LONG).show()
-            return
-        }
         removeFloatingBanner()
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_stage_banner, null)
+        val themedCtx = ContextThemeWrapper(this, R.style.Theme_ZenithTvWellbeing)
+        val view = LayoutInflater.from(themedCtx).inflate(R.layout.overlay_stage_banner, null)
         view.findViewById<TextView>(R.id.tvBannerTitle).text = title
         view.findViewById<TextView>(R.id.tvBannerMessage).text = message
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -420,10 +502,11 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
             y = 36
         }
 
-        runCatching {
-            windowManager?.addView(view, params)
+        if (addTrustedOverlay(view, params)) {
             bannerView = view
             handler.postDelayed({ removeFloatingBanner() }, 6500L)
+        } else {
+            Toast.makeText(this, "$title — $message", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -438,16 +521,11 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         if (lockOverlayView != null && lockedPackageName == pkg) return
         removeLockOverlay()
 
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "$appName is paused for today.", Toast.LENGTH_LONG).show()
-            performGlobalAction(GLOBAL_ACTION_HOME)
-            return
-        }
-
         val cfg = WellbeingStore.getGlobalConfig(applicationContext)
         val pinRequired = cfg.requirePinForOverride && cfg.pinSha256.isNotBlank()
 
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_app_locked, null)
+        val themedCtx = ContextThemeWrapper(this, R.style.Theme_ZenithTvWellbeing)
+        val view = LayoutInflater.from(themedCtx).inflate(R.layout.overlay_app_locked, null)
         view.isFocusableInTouchMode = true
         view.setOnKeyListener { _, keyCode, keyEvent ->
             if (keyCode == KeyEvent.KEYCODE_BACK && keyEvent.action == KeyEvent.ACTION_UP) {
@@ -488,19 +566,19 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
         }
 
-        runCatching {
-            windowManager?.addView(view, params)
+        if (addTrustedOverlay(view, params)) {
             lockOverlayView = view
             lockedPackageName = pkg
             btnHome.requestFocus()
-        }.onFailure {
+        } else {
+            Toast.makeText(this, "$appName is paused for today.", Toast.LENGTH_LONG).show()
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
     }
@@ -509,6 +587,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
         removeLockOverlay()
         clearAppWindDownEffects()
         currentForegroundPkg = null
+        lastFallbackEventTimestamp = System.currentTimeMillis()
         performGlobalAction(GLOBAL_ACTION_HOME)
         val home = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
@@ -542,6 +621,7 @@ class TvWellbeingAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         handler.removeCallbacksAndMessages(null)
         WellbeingStore.flush(applicationContext)
         clearAppWindDownEffects()

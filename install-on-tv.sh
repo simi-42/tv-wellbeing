@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Zenith TV Digital Wellbeing - Wi-Fi ADB Installer (Mac / Linux)
-# Usage: bash install-on-tv.sh <TV_IP_ADDRESS> [APK_FILE]
-
 set -euo pipefail
 
 TV_IP="${1:-}"
@@ -14,7 +11,6 @@ fi
 
 if [[ ! "$TV_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
     echo "Usage: bash install-on-tv.sh <TV_IP_ADDRESS> [APK_FILE]"
-    echo "Example: bash install-on-tv.sh 192.168.1.45 ZenithTvWellbeing.apk"
     exit 1
 fi
 
@@ -23,13 +19,8 @@ if [ ! -f "$APK_FILE" ]; then
     exit 1
 fi
 
-echo "==> Connecting to Android TV at $TV_IP:5555 (approve popup on TV if shown)..."
 adb connect "$TV_IP:5555"
-
-echo "==> Installing $APK_FILE..."
 adb -s "$TV_IP:5555" install -r "$APK_FILE"
-
-echo "==> Granting Android TV permissions..."
 adb -s "$TV_IP:5555" shell appops set com.zenith.tvwellbeing GET_USAGE_STATS allow
 adb -s "$TV_IP:5555" shell appops set com.zenith.tvwellbeing SYSTEM_ALERT_WINDOW allow
 adb -s "$TV_IP:5555" shell pm grant com.zenith.tvwellbeing android.permission.WRITE_SECURE_SETTINGS
@@ -45,5 +36,4 @@ if [[ "$EXISTING" != *"$TARGET"* ]]; then
     adb -s "$TV_IP:5555" shell settings put secure enabled_accessibility_services "$NEW_SERVICES"
 fi
 adb -s "$TV_IP:5555" shell settings put secure accessibility_enabled 1
-
-echo "SUCCESS: Zenith TV Digital Wellbeing is installed and active!"
+echo "SUCCESS: Zenith TV Digital Wellbeing v2.0 is installed and active!"

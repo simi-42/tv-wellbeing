@@ -180,6 +180,16 @@
                 android:textColor="@color/tv_accent_green" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btnTogglePriority"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/tv_button_secondary_bg"
+            android:text="Pin to Priority Group"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_accent_amber" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

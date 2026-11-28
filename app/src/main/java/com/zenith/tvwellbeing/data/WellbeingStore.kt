@@ -12,9 +12,13 @@ object WellbeingStore {
     private const val KEY_RULES = "rules_json"
     private const val KEY_CONFIG = "global_config_json"
     private const val KEY_LAST_DATE = "last_reset_date"
+    private const val KEY_PINNED = "custom_pinned_pkgs"
+    private const val KEY_UNPINNED = "custom_unpinned_pkgs"
 
     private val lock = Any()
     private val rules = mutableMapOf<String, AppRule>()
+    private val customPinned = mutableSetOf<String>()
+    private val customUnpinned = mutableSetOf<String>()
     private var globalConfig = GlobalWellbeingConfig()
     private var initialized = false
 
@@ -68,8 +72,40 @@ object WellbeingStore {
                 }
             }
 
+            prefs.getStringSet(KEY_PINNED, null)?.let { customPinned.addAll(it) }
+            prefs.getStringSet(KEY_UNPINNED, null)?.let { customUnpinned.addAll(it) }
+
             initialized = true
             ensureMidnightReset(context)
+        }
+    }
+
+    fun isUserPinned(context: Context, packageName: String): Boolean {
+        init(context)
+        synchronized(lock) { return packageName in customPinned }
+    }
+
+    fun isUserUnpinned(context: Context, packageName: String): Boolean {
+        init(context)
+        synchronized(lock) { return packageName in customUnpinned }
+    }
+
+    fun setPriorityOverride(context: Context, packageName: String, pinned: Boolean) {
+        init(context)
+        synchronized(lock) {
+            if (pinned) {
+                customPinned.add(packageName)
+                customUnpinned.remove(packageName)
+            } else {
+                customPinned.remove(packageName)
+                customUnpinned.add(packageName)
+            }
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_PINNED, customPinned.toSet())
+                .putStringSet(KEY_UNPINNED, customUnpinned.toSet())
+                .apply()
         }
     }
 

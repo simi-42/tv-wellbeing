@@ -14,13 +14,28 @@ import com.zenith.tvwellbeing.R
 import com.zenith.tvwellbeing.data.WellbeingStore
 import com.zenith.tvwellbeing.utils.InstalledTvApp
 
+sealed class AppListRow {
+    data class SectionHeader(val title: String, val subtitle: String) : AppListRow()
+    data class AppItem(val app: InstalledTvApp) : AppListRow()
+}
+
 class AppListAdapter(
     private val context: Context,
-    private var items: List<InstalledTvApp>,
+    private var rows: List<AppListRow>,
     private val onClick: (InstalledTvApp) -> Unit
-) : RecyclerView.Adapter<AppListAdapter.AppViewHolder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+    companion object {
+        private const val VIEW_TYPE_HEADER = 0
+        private const val VIEW_TYPE_APP = 1
+    }
 
     private val grayscaleFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+
+    class HeaderViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val title: TextView = view.findViewById(R.id.tvSectionTitle)
+        val subtitle: TextView = view.findViewById(R.id.tvSectionSubtitle)
+    }
 
     class AppViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val icon: ImageView = view.findViewById(R.id.ivAppIcon)
@@ -30,62 +45,95 @@ class AppListAdapter(
         val status: TextView = view.findViewById(R.id.tvAppStatus)
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): AppViewHolder {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_app, parent, false)
-        return AppViewHolder(v)
+    override fun getItemViewType(position: Int): Int {
+        return when (rows[position]) {
+            is AppListRow.SectionHeader -> VIEW_TYPE_HEADER
+            is AppListRow.AppItem -> VIEW_TYPE_APP
+        }
     }
 
-    override fun onBindViewHolder(holder: AppViewHolder, position: Int) {
-        val app = items[position]
-        val rule = WellbeingStore.getRule(context, app.packageName)
-        val isLocked = rule?.isLockedNow() == true
-
-        holder.icon.setImageDrawable(app.icon)
-        // Turn expired app icon grayscale inside the TV app list
-        if (isLocked) {
-            holder.icon.colorFilter = grayscaleFilter
-            holder.icon.alpha = 0.5f
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        val inflater = LayoutInflater.from(parent.context)
+        return if (viewType == VIEW_TYPE_HEADER) {
+            HeaderViewHolder(inflater.inflate(R.layout.item_section_header, parent, false))
         } else {
-            holder.icon.colorFilter = null
-            holder.icon.alpha = 1.0f
+            AppViewHolder(inflater.inflate(R.layout.item_tv_app, parent, false))
         }
+    }
 
-        holder.name.text = app.label
-        holder.pkg.text = app.packageName
-
-        val usedMins = (rule?.usedSecondsToday ?: 0) / 60
-        val limitMins = rule?.dailyLimitMinutes ?: 0
-
-        if (limitMins > 0) {
-            holder.usage.text = "${usedMins}m / ${limitMins}m"
-            when {
-                rule?.unlockedForToday == true -> {
-                    holder.status.text = "Unlocked for today"
-                    holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_green))
-                }
-                isLocked -> {
-                    holder.status.text = "PAUSED · Limit reached"
-                    holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_red))
-                }
-                else -> {
-                    val leftMins = maxOf(1, (rule?.remainingSeconds() ?: 0) / 60)
-                    holder.status.text = "${leftMins}m left today"
-                    holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_green))
-                }
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val row = rows[position]) {
+            is AppListRow.SectionHeader -> {
+                val h = holder as HeaderViewHolder
+                h.title.text = row.title
+                h.subtitle.text = row.subtitle
             }
-        } else {
-            holder.usage.text = "${usedMins}m used"
-            holder.status.text = "No daily timer"
-            holder.status.setTextColor(ContextCompat.getColor(context, R.color.tv_text_secondary))
-        }
+            is AppListRow.AppItem -> {
+                val h = holder as AppViewHolder
+                val app = row.app
+                val rule = WellbeingStore.getRule(context, app.packageName)
+                val isLocked = rule?.isLockedNow() == true
 
-        holder.itemView.setOnClickListener { onClick(app) }
+                h.icon.setImageDrawable(app.icon)
+                if (isLocked) {
+                    h.icon.colorFilter = grayscaleFilter
+                    h.icon.alpha = 0.5f
+                } else {
+                    h.icon.colorFilter = null
+                    h.icon.alpha = 1.0f
+                }
+
+                h.name.text = app.label
+                h.pkg.text = if (app.recentUsageMinutes > 0) {
+                    "${app.recentUsageMinutes}m in last 14 days · ${app.packageName}"
+                } else {
+                    app.packageName
+                }
+
+                val usedMins = (rule?.usedSecondsToday ?: 0) / 60
+                val limitMins = rule?.dailyLimitMinutes ?: 0
+
+                if (limitMins > 0) {
+                    h.usage.text = "${usedMins}m / ${limitMins}m"
+                    when {
+                        rule?.unlockedForToday == true -> {
+                            h.status.text = "Unlocked for today"
+                            h.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_green))
+                        }
+                        isLocked -> {
+                            h.status.text = "PAUSED · Limit reached"
+                            h.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_red))
+                        }
+                        else -> {
+                            val leftMins = maxOf(1, (rule?.remainingSeconds() ?: 0) / 60)
+                            h.status.text = "${leftMins}m left today"
+                            h.status.setTextColor(ContextCompat.getColor(context, R.color.tv_accent_green))
+                        }
+                    }
+                } else {
+                    h.usage.text = "${usedMins}m used"
+                    h.status.text = "No daily timer"
+                    h.status.setTextColor(ContextCompat.getColor(context, R.color.tv_text_secondary))
+                }
+
+                h.itemView.setOnClickListener { onClick(app) }
+            }
+        }
     }
 
-    override fun getItemCount(): Int = items.size
+    override fun getItemCount(): Int = rows.size
 
-    fun updateItems(newItems: List<InstalledTvApp>) {
-        items = newItems
+    fun updateGroupedItems(priorityApps: List<InstalledTvApp>, otherApps: List<InstalledTvApp>) {
+        val next = mutableListOf<AppListRow>()
+        if (priorityApps.isNotEmpty()) {
+            next.add(AppListRow.SectionHeader("PRIORITY & TIMED APPS", "Ordered by usage frequency"))
+            priorityApps.forEach { next.add(AppListRow.AppItem(it)) }
+        }
+        if (otherApps.isNotEmpty()) {
+            next.add(AppListRow.SectionHeader("OTHER INSTALLED APPS", "Ordered by usage frequency"))
+            otherApps.forEach { next.add(AppListRow.AppItem(it)) }
+        }
+        rows = next
         notifyDataSetChanged()
     }
 }

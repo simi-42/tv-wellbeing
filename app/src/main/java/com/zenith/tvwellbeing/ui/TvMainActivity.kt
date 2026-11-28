@@ -84,8 +84,8 @@ class TvMainActivity : AppCompatActivity() {
     }
 
     private fun refreshUi() {
-        val installed = InstalledAppsHelper.loadLaunchableApps(this)
-        adapter.updateItems(installed)
+        val (priorityApps, otherApps) = InstalledAppsHelper.loadGroupedAndSortedApps(this)
+        adapter.updateGroupedItems(priorityApps, otherApps)
 
         val totalSecs = WellbeingStore.getAllRules(this).sumOf { it.usedSecondsToday }
         val hrs = totalSecs / 3600
@@ -128,13 +128,11 @@ class TvMainActivity : AppCompatActivity() {
             return
         }
 
-        val overlayOk = Settings.canDrawOverlays(this)
         val grayscaleOk = DaltonizerHelper.canControlGrayscale(contentResolver)
         val accessEnabled = isAccessibilityServiceEnabled()
 
         val missing = mutableListOf<String>()
         if (!accessEnabled) missing.add("Accessibility Service")
-        if (!overlayOk) missing.add("Display Overlay")
         if (!grayscaleOk) missing.add("Grayscale Permission (ADB)")
 
         if (missing.isEmpty()) {

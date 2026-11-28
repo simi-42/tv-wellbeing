@@ -19,12 +19,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * Singleton LAN Web Companion Server (Port 8765).
- * - OFF by default until user clicks "Phone Setup: ON" on TV.
- * - QR code embeds ?code=XXXXXX which auto-pairs on the phone and sets an HttpOnly cookie
- *   so refreshing the phone browser never asks for the code again.
- */
 object LocalCompanionServer {
 
     private const val PORT = 8765
@@ -166,6 +160,7 @@ object LocalCompanionServer {
                         method == "GET" && path == "/api/state" -> handleGetState(ctx, out)
                         method == "POST" && path == "/api/timer" -> handleSetTimer(ctx, out, body)
                         method == "POST" && path == "/api/override" -> handleOverride(ctx, out, body)
+                        method == "POST" && path == "/api/priority" -> handlePriority(ctx, out, body)
                         method == "POST" && path == "/api/config" -> handleConfig(ctx, out, body)
                         else -> sendResponse(out, 404, "application/json", """{"error":"Not found"}""")
                     }
@@ -192,16 +187,18 @@ object LocalCompanionServer {
     }
 
     private fun handleGetState(ctx: Context, out: OutputStream) {
-        val installed = InstalledAppsHelper.loadLaunchableApps(ctx)
+        val (priorityApps, otherApps) = InstalledAppsHelper.loadGroupedAndSortedApps(ctx)
         val rulesByPkg = WellbeingStore.getAllRules(ctx).associateBy { it.packageName }
         val cfg = WellbeingStore.getGlobalConfig(ctx)
 
         val appsArr = JSONArray()
-        for (app in installed) {
+        for (app in (priorityApps + otherApps)) {
             val r = rulesByPkg[app.packageName]
             appsArr.put(JSONObject().apply {
                 put("packageName", app.packageName)
                 put("label", app.label)
+                put("isPriority", app.isPriority)
+                put("recentUsageMinutes", app.recentUsageMinutes)
                 put("limitMinutes", r?.dailyLimitMinutes ?: 0)
                 put("usedSeconds", r?.usedSecondsToday ?: 0)
                 put("locked", r?.isLockedNow() ?: false)
@@ -233,6 +230,7 @@ object LocalCompanionServer {
         }
         val label = InstalledAppsHelper.resolveAppLabel(ctx, pkg)
         WellbeingStore.upsertRule(ctx, pkg, label, mins, null)
+        TvWellbeingAccessibilityService.requestImmediateRefresh()
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
@@ -249,6 +247,19 @@ object LocalCompanionServer {
         } else {
             WellbeingStore.grantGraceMinutes(ctx, pkg, 15)
         }
+        TvWellbeingAccessibilityService.requestImmediateRefresh()
+        sendResponse(out, 200, "application/json", """{"ok":true}""")
+    }
+
+    private fun handlePriority(ctx: Context, out: OutputStream, body: String) {
+        val obj = runCatching { JSONObject(body) }.getOrNull()
+        val pkg = obj?.optString("packageName", "")?.trim() ?: ""
+        val pinned = obj?.optBoolean("pinned", true) ?: true
+        if (pkg.isBlank() || pkg == ctx.packageName) {
+            sendResponse(out, 400, "application/json", """{"error":"Invalid package"}""")
+            return
+        }
+        WellbeingStore.setPriorityOverride(ctx, pkg, pinned)
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
@@ -284,6 +295,7 @@ object LocalCompanionServer {
                 bedtimeIntensity = obj.optInt("bedtimeIntensity", cur.bedtimeIntensity).coerceIn(10, 85)
             )
         )
+        TvWellbeingAccessibilityService.requestImmediateRefresh()
         sendResponse(out, 200, "application/json", """{"ok":true}""")
     }
 
@@ -325,10 +337,10 @@ object LocalCompanionServer {
   * { box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, sans-serif; background:#0b0e14; color:#f8fafc; margin:0; padding:16px; max-width:640px; margin-inline:auto; }
   h2 { margin: 4px 0 14px; font-size:20px; }
-  h3 { margin: 0 0 10px; font-size:15px; color:#e2e8f0; }
-  .card { background:#151a24; border:1px solid #252e3e; border-radius:14px; padding:14px; margin-bottom:12px; }
+  h3 { margin: 14px 0 8px; font-size:14px; color:#93c5fd; text-transform:uppercase; letter-spacing:0.04em; }
+  .card { background:#151a24; border:1px solid #252e3e; border-radius:14px; padding:14px; margin-bottom:10px; }
   .card.locked { border-color:#7f1d1d; opacity:0.82; }
-  button { background:#3b82f6; color:#fff; border:none; border-radius:10px; padding:8px 12px; font-weight:600; cursor:pointer; }
+  button { background:#3b82f6; color:#fff; border:none; border-radius:10px; padding:8px 11px; font-weight:600; cursor:pointer; font-size:13px; }
   button.sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; }
   button.green { background:#10b981; color:#052e16; }
   input, select { background:#0b0e14; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px; font-size:14px; }
@@ -351,25 +363,26 @@ object LocalCompanionServer {
 
 <div id="mainBox" style="display:none">
   <div class="card col">
-    <h3>Bedtime Mode (Whole-TV Warm / Red Light Filter)</h3>
+    <h3 style="margin-top:0;color:#fb923c">Bedtime Mode (Whole-TV Warm / Red Light Filter)</h3>
     <div class="row">
-      <label><input id="btEn" type="checkbox" /> Scheduled Bedtime</label>
-      <label><input id="btForce" type="checkbox" /> Force ON Now (Preview)</label>
+      <label><input id="btEn" type="checkbox" onchange="saveConfig(true)" /> Scheduled Bedtime</label>
+      <label><input id="btForce" type="checkbox" onchange="saveConfig(true)" /> Force ON Now (Live)</label>
     </div>
     <div class="row">
-      <label>Start: <input id="btStart" type="time" value="21:00" /></label>
-      <label>End: <input id="btEnd" type="time" value="07:00" /></label>
+      <label>Start: <input id="btStart" type="time" value="21:00" onchange="saveConfig(true)" /></label>
+      <label>End: <input id="btEnd" type="time" value="07:00" onchange="saveConfig(true)" /></label>
     </div>
     <div class="row">
       <label style="flex:1">Red / Warmth Intensity (<span id="btIntVal">45</span>%):
         <input id="btInt" type="range" min="10" max="85" step="5" value="45" style="flex:1"
-          oninput="document.getElementById('btIntVal').textContent=this.value" />
+          oninput="document.getElementById('btIntVal').textContent=this.value"
+          onchange="saveConfig(true)" />
       </label>
     </div>
   </div>
 
   <div class="card col">
-    <h3>2-Stage Warning Rules</h3>
+    <h3 style="margin-top:0">2-Stage Warning Rules</h3>
     <div class="row">
       <label>Stage 1 Toast (m): <input id="s1" type="number" min="2" max="30" style="width:64px" /></label>
       <label>Stage 2 Wind-down (m): <input id="s2" type="number" min="1" max="15" style="width:64px" /></label>
@@ -379,12 +392,15 @@ object LocalCompanionServer {
         <option value="BANNER_ONLY">Banner Only</option>
       </select>
     </div>
-    <button class="green" onclick="saveConfig()">Save Rules &amp; Bedtime Settings</button>
+    <button class="green" onclick="saveConfig(false)">Save All Settings</button>
     <span id="saveMsg" class="muted"></span>
   </div>
 
-  <h3>Installed TV Apps</h3>
-  <div id="appsList"></div>
+  <h3>Priority &amp; Timed Apps</h3>
+  <div id="prioAppsList"></div>
+
+  <h3 style="color:#94a3b8">Other Installed Apps (By Usage)</h3>
+  <div id="otherAppsList"></div>
 </div>
 
 <script>
@@ -416,6 +432,43 @@ async function pair(explicitCode) {
   }
 }
 
+function buildAppCard(app) {
+  const card = document.createElement('div');
+  card.className = 'card row' + (app.locked ? ' locked' : '');
+  const left = document.createElement('div');
+  const title = document.createElement('strong');
+  title.textContent = app.label + (app.locked ? ' (PAUSED)' : '');
+  const sub = document.createElement('div');
+  sub.className = 'muted';
+  const usageTxt = Math.floor(app.usedSeconds / 60) + 'm today';
+  const recentTxt = app.recentUsageMinutes > 0 ? ' · ' + app.recentUsageMinutes + 'm (14d)' : '';
+  const limitTxt = app.limitMinutes > 0 ? ' · ' + app.limitMinutes + 'm limit' : ' · No limit';
+  sub.textContent = usageTxt + recentTxt + limitTxt;
+  left.appendChild(title);
+  left.appendChild(sub);
+
+  const right = document.createElement('div');
+  right.className = 'row';
+  const inp = document.createElement('input');
+  inp.type = 'number'; inp.min = '0'; inp.max = '480'; inp.value = app.limitMinutes; inp.style.width = '64px';
+  const saveBtn = document.createElement('button');
+  saveBtn.textContent = 'Set';
+  saveBtn.onclick = async () => { await api('/api/timer', { packageName: app.packageName, limitMinutes: parseInt(inp.value, 10) || 0 }); loadState(); };
+  const graceBtn = document.createElement('button');
+  graceBtn.className = 'sec'; graceBtn.textContent = '+15m';
+  graceBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'grace15' }); loadState(); };
+  const unlockBtn = document.createElement('button');
+  unlockBtn.className = 'sec'; unlockBtn.textContent = 'Unlock';
+  unlockBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'today' }); loadState(); };
+  const pinBtn = document.createElement('button');
+  pinBtn.className = 'sec';
+  pinBtn.textContent = app.isPriority ? 'Unpin' : 'Pin';
+  pinBtn.onclick = async () => { await api('/api/priority', { packageName: app.packageName, pinned: !app.isPriority }); loadState(); };
+  right.appendChild(inp); right.appendChild(saveBtn); right.appendChild(graceBtn); right.appendChild(unlockBtn); right.appendChild(pinBtn);
+  card.appendChild(left); card.appendChild(right);
+  return card;
+}
+
 async function loadState() {
   const r = await api('/api/state');
   if (!r.ok) {
@@ -436,41 +489,20 @@ async function loadState() {
   document.getElementById('btInt').value = st.bedtimeIntensity || 45;
   document.getElementById('btIntVal').textContent = st.bedtimeIntensity || 45;
 
-  const list = document.getElementById('appsList');
-  list.textContent = '';
-  (st.apps || []).forEach(app => {
-    const card = document.createElement('div');
-    card.className = 'card row' + (app.locked ? ' locked' : '');
-    const left = document.createElement('div');
-    const title = document.createElement('strong');
-    title.textContent = app.label + (app.locked ? ' (PAUSED)' : '');
-    const sub = document.createElement('div');
-    sub.className = 'muted';
-    sub.textContent = Math.floor(app.usedSeconds / 60) + 'm used · ' + (app.limitMinutes > 0 ? app.limitMinutes + 'm limit' : 'No limit');
-    left.appendChild(title);
-    left.appendChild(sub);
+  const prioList = document.getElementById('prioAppsList');
+  const otherList = document.getElementById('otherAppsList');
+  prioList.textContent = '';
+  otherList.textContent = '';
 
-    const right = document.createElement('div');
-    right.className = 'row';
-    const inp = document.createElement('input');
-    inp.type = 'number'; inp.min = '0'; inp.max = '480'; inp.value = app.limitMinutes; inp.style.width = '68px';
-    const saveBtn = document.createElement('button');
-    saveBtn.textContent = 'Set (m)';
-    saveBtn.onclick = async () => { await api('/api/timer', { packageName: app.packageName, limitMinutes: parseInt(inp.value, 10) || 0 }); loadState(); };
-    const graceBtn = document.createElement('button');
-    graceBtn.className = 'sec'; graceBtn.textContent = '+15m';
-    graceBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'grace15' }); loadState(); };
-    const unlockBtn = document.createElement('button');
-    unlockBtn.className = 'sec'; unlockBtn.textContent = 'Unlock';
-    unlockBtn.onclick = async () => { await api('/api/override', { packageName: app.packageName, mode: 'today' }); loadState(); };
-    right.appendChild(inp); right.appendChild(saveBtn); right.appendChild(graceBtn); right.appendChild(unlockBtn);
-    card.appendChild(left); card.appendChild(right);
-    list.appendChild(card);
+  (st.apps || []).forEach(app => {
+    const card = buildAppCard(app);
+    if (app.isPriority) prioList.appendChild(card);
+    else otherList.appendChild(card);
   });
   return true;
 }
 
-async function saveConfig() {
+async function saveConfig(silent) {
   await api('/api/config', {
     stage1Minutes: parseInt(document.getElementById('s1').value, 10) || 5,
     stage2Minutes: parseInt(document.getElementById('s2').value, 10) || 1,
@@ -481,16 +513,13 @@ async function saveConfig() {
     bedtimeEnd: document.getElementById('btEnd').value,
     bedtimeIntensity: parseInt(document.getElementById('btInt').value, 10) || 45
   });
-  document.getElementById('saveMsg').textContent = 'Saved! TV updated immediately.';
+  document.getElementById('saveMsg').textContent = silent ? 'Applied live to TV!' : 'Saved! TV updated immediately.';
   setTimeout(() => { document.getElementById('saveMsg').textContent = ''; }, 2500);
-  loadState();
 }
 
 (async function boot() {
-  // 1. Try existing HttpOnly session cookie first (no re-entering code on refresh!)
   const ok = await loadState();
   if (ok) return;
-  // 2. Otherwise check ?code=XXXXXX from QR code scan and auto-connect
   const params = new URLSearchParams(window.location.search);
   const qrCode = params.get('code');
   if (qrCode) {
