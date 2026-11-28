@@ -33,6 +33,16 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Restore persistent debug keystore (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > ~/.android/debug.keystore
+            echo "Restored persistent debug keystore from GitHub Secret."
+          fi
+
       - name: Build Android TV APK
         run: gradle assembleDebug --no-daemon
 
