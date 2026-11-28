@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/tv_surface"
+    android:padding="24dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvDialogAppTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvDialogUsageInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="16dp"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="14sp" />
+
+        <!-- Daily Limit Picker -->
+        <TextView
+            android:id="@+id/tvDialogLimitLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Daily Limit: No limit"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="16dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLimitMinus"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="-15 min"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnLimitPlus"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="+15 min"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnLimitClear"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="No Limit"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_accent_red" />
+        </LinearLayout>
+
+        <!-- Per-app Custom Stage Override -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Stage 2 Wind-Down Action for This App"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spinnerAppStage2Action"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="16dp" />
+
+        <!-- Failsafe Overrides Section -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Daily Failsafe Overrides"
+            android:textColor="@color/tv_accent_green"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="18dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnGrace15"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="+15m Grace"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnUnlockToday"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="Unlock Rest of Today"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_accent_green" />
+        </LinearLayout>
+
+        <!-- Save / Cancel -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnDialogCancel"
+                android:layout_width="120dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="Cancel"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+
+            <Button
+                android:id="@+id/btnDialogSave"
+                android:layout_width="140dp"
+                android:layout_height="44dp"
+                android:background="@drawable/tv_button_bg"
+                android:text="Save Timer"
+                android:textAllCaps="false"
+                android:textColor="#0B0E14"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

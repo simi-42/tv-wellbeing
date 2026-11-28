@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ZenithTvWellbeing" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/tv_bg</item>
+        <item name="colorPrimary">@color/tv_accent</item>
+        <item name="colorPrimaryDark">@color/tv_bg</item>
+        <item name="colorAccent">@color/tv_accent_green</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+    </style>
+</resources>

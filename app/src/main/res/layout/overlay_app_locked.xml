@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FA0B0E14"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="40dp">
+
+    <ImageView
+        android:layout_width="76dp"
+        android:layout_height="76dp"
+        android:contentDescription="App paused"
+        android:src="@drawable/ic_launcher_fg" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:text="App paused"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="32sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvLockedMessage"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center"
+        android:maxWidth="520dp"
+        android:text="Your daily screen time limit has ended. It will unpause tomorrow at 00:00."
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="16sp" />
+
+    <!-- Optional PIN input shown only when PIN protection is enabled -->
+    <EditText
+        android:id="@+id/etLockPin"
+        android:layout_width="220dp"
+        android:layout_height="46dp"
+        android:layout_marginTop="18dp"
+        android:gravity="center"
+        android:hint="Enter 4-digit PIN"
+        android:inputType="numberPassword"
+        android:maxLength="4"
+        android:textColor="@color/tv_text_primary"
+        android:textColorHint="@color/tv_text_secondary"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tvLockPinError"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="@color/tv_accent_red"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnLockHome"
+            android:layout_width="180dp"
+            android:layout_height="48dp"
+            android:background="@drawable/tv_button_bg"
+            android:focusable="true"
+            android:text="Exit to Home"
+            android:textAllCaps="false"
+            android:textColor="#0B0E14"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnLockOverride"
+            android:layout_width="190dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="16dp"
+            android:background="@drawable/tv_button_secondary_bg"
+            android:focusable="true"
+            android:text="Override (+15m)"
+            android:textAllCaps="false"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+</LinearLayout>

@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_bg"
+    android:padding="28dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Warning Stages &amp; Protection Rules"
+            android:textColor="@color/tv_text_primary"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="20dp"
+            android:text="Configure the 2 warning stages before apps lock and optional override PIN."
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="14sp" />
+
+        <!-- Stage 1 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="@color/tv_surface"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:id="@+id/tvStage1Title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Stage 1 Warning Toast: 5 minutes before limit"
+                android:textColor="@color/tv_accent_amber"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnStage1Minus"
+                    android:layout_width="110dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="-1 min"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnStage1Plus"
+                    android:layout_width="110dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="+1 min"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+            </LinearLayout>
+
+            <Switch
+                android:id="@+id/switchStage1Chime"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Play alert chime sound on Stage 1 warning"
+                android:textColor="@color/tv_text_primary" />
+        </LinearLayout>
+
+        <!-- Stage 2 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="@color/tv_surface"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <TextView
+                android:id="@+id/tvStage2Title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Stage 2 Wind-Down: 1 minute before limit"
+                android:textColor="@color/tv_accent"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnStage2Minus"
+                    android:layout_width="110dp"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="-1 min"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+
+                <Button
+                    android:id="@+id/btnStage2Plus"
+                    android:layout_width="110dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/tv_button_secondary_bg"
+                    android:text="+1 min"
+                    android:textAllCaps="false"
+                    android:textColor="@color/tv_text_primary" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Stage 2 Action Type:"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="13sp" />
+
+            <Spinner
+                android:id="@+id/spinnerGlobalStage2Action"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp" />
+        </LinearLayout>
+
+        <!-- Optional Override PIN -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:background="@color/tv_surface"
+            android:orientation="vertical"
+            android:padding="18dp">
+
+            <Switch
+                android:id="@+id/switchRequirePin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Require 4-digit PIN to override locked apps"
+                android:textColor="@color/tv_text_primary" />
+
+            <EditText
+                android:id="@+id/etOverridePin"
+                android:layout_width="240dp"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:hint="Set new 4-digit PIN"
+                android:inputType="numberPassword"
+                android:maxLength="4"
+                android:textColor="@color/tv_text_primary"
+                android:textColorHint="@color/tv_text_secondary" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnSaveSettings"
+                android:layout_width="180dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/tv_button_bg"
+                android:text="Save Settings"
+                android:textAllCaps="false"
+                android:textColor="#0B0E14"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnResetTodayUsage"
+                android:layout_width="200dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="Reset Today's Usage"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_accent_red" />
+
+            <Button
+                android:id="@+id/btnBackSettings"
+                android:layout_width="140dp"
+                android:layout_height="46dp"
+                android:background="@drawable/tv_button_secondary_bg"
+                android:text="Back"
+                android:textAllCaps="false"
+                android:textColor="@color/tv_text_primary" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zenith TV Wellbeing</string>
+    <string name="accessibility_service_description">Tracks foreground app usage on Android TV to show screen time warnings, apply black-and-white wind-down mode, and pause apps when daily limits end.</string>
+</resources>
